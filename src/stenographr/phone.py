@@ -23,7 +23,9 @@ import os
 import queue
 import re
 import threading
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -36,6 +38,8 @@ from .runner import Engines, transcribe_audio
 NAME = "phone"
 HOST = "127.0.0.1"
 NICE = 10                                                # the transcription worker yields to live dictation
+TAGS = ("manager", "task", "idea")
+DASHBEAM_TIMEOUT = 5.0                                   # seconds; dashbeam is on this machine
 _ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _EXT = {"audio/webm": "webm", "video/webm": "webm", "audio/mp4": "m4a", "video/mp4": "m4a", "audio/x-m4a": "m4a",
         "audio/aac": "aac", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav"}
@@ -163,7 +167,44 @@ class Store:
             rows = [dict(n) for n in self.notes.values() if n["start"].startswith(day)]
         rows.sort(key=lambda n: n["start"])
         return [{"id": n["id"], "time": n["start"][11:16], "title": n["title"], "status": n["status"],
-                 "text": n["text"], "error": n["error"]} for n in rows]
+                 "text": n["text"], "error": n["error"], "sent": n.get("sent")} for n in rows]
+
+    # ---- send to the manager (dashbeam's memo inbox, server to server)
+
+    def send_to_manager(self, nid: str, tag: str) -> tuple[int, dict]:
+        """POST the note's clean text (title first, if set) to dashbeam's /api/memo. (http status, json answer).
+        The note is marked sent only when dashbeam said ok; if it cannot be reached nothing changes."""
+        with self.lock:
+            n = dict(self.notes.get(nid) or {})
+        if not n:
+            return 404, {"error": "no such note"}
+        if tag not in TAGS:
+            return 400, {"error": "tag must be one of " + ", ".join(TAGS)}
+        text = n["text"].strip()
+        if n["status"] != "done" or not text:
+            return 409, {"error": "the note has no text to send"}
+        title = clean_title(n["title"])
+        if title != "unknown":
+            text = f"{title}: {text}"
+        req = urllib.request.Request(self.cfg.phone_dashbeam_url.rstrip("/") + "/api/memo", method="POST",
+                                     data=json.dumps({"text": text, "tag": tag, "source": "steno"}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=DASHBEAM_TIMEOUT) as r:
+                ans = json.loads(r.read() or b"{}")
+            if not ans.get("ok"):
+                raise ValueError("dashbeam answered without ok")
+        except (OSError, ValueError, urllib.error.URLError) as e:      # HTTPError is an OSError
+            self.log.error(nid, f"send to manager failed: {type(e).__name__}: {e}")
+            return 502, {"error": "dashbeam not reachable"}
+        sent = {"tag": tag, "at": dt.datetime.now().replace(microsecond=0).isoformat()}
+        self.update(nid, sent=sent)
+        self.log.info(nid, f"sent to the manager as {tag}")
+        out = {"sent": sent}
+        for k in ("task_id", "warning"):
+            if k in ans:
+                out[k] = ans[k]
+        return 200, out
 
     # ---- the worker
 
@@ -293,10 +334,24 @@ def make_handler(store: Store, max_bytes: int, version: str):
             else:
                 self._json(404, {"error": "not found"})
 
+        def _send_note(self, nid: str) -> None:
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+                body = json.loads(self.rfile.read(size)) if 0 < size <= 4096 else None
+                tag = body["tag"]
+            except (ValueError, KeyError, TypeError):
+                return self._json(400, {"error": 'expected {"tag": "manager|task|idea"}'}, close=True)
+            code, obj = store.send_to_manager(nid, tag)
+            self._json(code, obj)
+
         def do_POST(self):
             if not self._allowed():
                 return
-            if urllib.parse.urlsplit(self.path).path != "/api/notes":
+            path = urllib.parse.urlsplit(self.path).path
+            m = re.fullmatch(r"/api/notes/([A-Za-z0-9-]{8,64})/send", path)
+            if m:
+                return self._send_note(m.group(1))
+            if path != "/api/notes":
                 return self._json(404, {"error": "not found"}, close=True)
             nid = self.headers.get("X-Note-Id", "")
             if not _ID.match(nid):

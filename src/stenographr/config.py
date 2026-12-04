@@ -32,9 +32,10 @@ class Config:
     vram_margin_mib: int = 500
     max_gpu_util_pct: int = 30
     busy_processes: list[str] = field(default_factory=lambda: list(DEFAULT_BUSY))
-    # [phone] (keys `port`, `max_mb`)
+    # [phone] (keys `port`, `max_mb`, `dashbeam_url`)
     phone_port: int = 3111        # `stenographr phone` listens on 127.0.0.1 only; tailscale serve is the way in
     phone_max_mb: int = 200       # largest upload accepted
+    phone_dashbeam_url: str = "http://127.0.0.1:3140"   # "Send to manager" posts a note's text to <url>/api/memo
 
 
 _SECTIONS = {
@@ -42,7 +43,7 @@ _SECTIONS = {
     "engine": {"engine", "num_threads", "batch_size"},
     "dictation": {"mic", "channel"},
     "device": {"device", "vram_need_mib", "vram_margin_mib", "max_gpu_util_pct", "busy_processes"},
-    "phone": {"port", "max_mb"},
+    "phone": {"port", "max_mb", "dashbeam_url"},
 }
 
 
