@@ -107,9 +107,12 @@ The upload returns at once; the text appears in the page's list when the transcr
 the recording, retrying, until the server has saved it, even across a page reload. The original recording is kept as sent
 (`audio/<start>-phone.webm` from Android, `.m4a` from iPhone). If the transcription fails the audio stays and the daily block says `FAILED`.
 Each note's **Copy** button (under its text, newest first) puts the text on the phone's clipboard to paste into other apps; the text can also be
-selected by long-press. Under it, **Send to manager** (pick `manager`, `task` or `idea` first; the title goes in front of the text) posts the
-note to dashbeam's memo inbox (`http://127.0.0.1:3140`, set `dashbeam_url` under `[phone]` to change it); the button then shows "Sent ✓", and
-pressing it again asks before sending twice. If dashbeam is not running it says "dashbeam not reachable" and nothing is marked sent. Every finished note is also a plain text file with its time, title, duration and audio path:
+selected by long-press. Under it, **Send to manager** (the title goes in front of the text) posts the
+note to dashbeam's memo inbox (`http://127.0.0.1:3140`, set `dashbeam_url` under `[phone]` to change it); the button then shows "Sent ✓ (to the manager)", and
+pressing it again asks before sending twice. If dashbeam is not running it says "dashbeam not reachable" and nothing is marked sent. An upload that carries the header `X-Deliver: manager` or `X-Deliver: task:<id>` (dashbeam's record widget sends it) is delivered
+automatically when its text is ready: to the memo inbox, or as a comment on that planbeam ticket (`/api/tasks/<id>/comment`). If dashbeam
+is down it is tried again (3 tries over ~10 min), then the page shows "not delivered" and the Send button is there. `GET /api/notes` lists
+today's notes with `deliver` and `delivery` (`none|pending|retrying|sent|not_delivered`). Every finished note is also a plain text file with its time, title, duration and audio path:
 `<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title].txt` (default `/data/transcripts/phone/...`). Notes that already exist get their file when the
 server starts, or with `stenographr phone --backfill`; an existing file is never overwritten.
 To have the service start without you being logged in, run `loginctl enable-linger $USER` once.

@@ -80,9 +80,6 @@ h2{font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mu
 .text{margin-top:.3rem;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 .copy,.send{display:block;width:100%;margin-top:.6rem;padding:.85rem;border-radius:.6rem;border:0;background:var(--fg);color:var(--bg);font:inherit;font-size:1.1rem;font-weight:600;touch-action:manipulation}
 .copy.did{background:var(--ok);color:#fff}
-.tags{display:flex;gap:.4rem;margin-top:.5rem}
-.tag{flex:1;padding:.7rem .2rem;border-radius:.6rem;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;touch-action:manipulation}
-.tag.sel{border-color:var(--fg);background:var(--fg);color:var(--bg);font-weight:600}
 .send{background:var(--red);color:#fff}
 .send.sent{background:var(--ok)}
 .send.err{background:#8a2a2a}
@@ -207,8 +204,10 @@ function render(){
   for (const n of server.slice().reverse()){
     const st = n.status === 'done' ? '' : n.status === 'failed' ? 'transcription failed (audio is kept)' : n.status === 'working' ? 'transcribing…' : 'in the queue';
     const did = copied.get(n.id) > Date.now();
+    const dl = n.delivery === 'not_delivered' ? '<span class="st-failed">not delivered</span>' : n.delivery === 'retrying' ? '<span>delivery will be retried</span>'
+             : n.delivery === 'pending' && n.status === 'done' ? '<span>delivering…</span>' : '';
     rows.push(`<div class="note"><div class="meta"><span>${esc(n.time)}</span>${n.title && n.title !== 'unknown' ? '<b>' + esc(n.title) + '</b>' : ''}
-      ${st ? '<span class="st-' + n.status + '">' + st + '</span>' : ''}</div>${n.text ? '<div class="text" id="t-' + esc(n.id) + '">' + esc(n.text) + '</div><button type="button" class="copy' + (did ? ' did' : '') + '" data-id="' + esc(n.id) + '">' + (did ? 'Copied' : 'Copy') + '</button>' + sendRow(n) : ''}</div>`);
+      ${st ? '<span class="st-' + n.status + '">' + st + '</span>' : ''}${dl}</div>${n.text ? '<div class="text" id="t-' + esc(n.id) + '">' + esc(n.text) + '</div><button type="button" class="copy' + (did ? ' did' : '') + '" data-id="' + esc(n.id) + '">' + (did ? 'Copied' : 'Copy') + '</button>' + sendRow(n) : ''}</div>`);
   }
   const html = rows.join('') || '<div class="note meta">No phone notes yet today.</div>';
   if (html === lastHtml) return;
@@ -216,13 +215,13 @@ function render(){
   if (sel && !sel.isCollapsed && listEl.contains(sel.anchorNode)) return;
   lastHtml = html; listEl.innerHTML = html;
 }
-const sendUi = new Map();                               // note id -> {tag, armed: until, msg, err, busy}
+const sendUi = new Map();                               // note id -> {armed: until, msg, err, busy}
+function sentTo(s){ const m = /^task:(\d+)$/.exec(s.to || ''); return m ? 'comment on #' + m[1] : 'to the manager'; }
 function sendRow(n){
-  const u = sendUi.get(n.id) || {}, tag = u.tag || (n.sent && n.sent.tag) || 'manager', id = esc(n.id);
+  const u = sendUi.get(n.id) || {}, id = esc(n.id);
   const armed = u.armed > Date.now();
-  const label = u.busy ? 'Sending…' : u.msg ? u.msg : armed ? 'Tap again to send again' : n.sent ? 'Sent ✓ (' + esc(n.sent.tag) + ')' : 'Send to manager';
-  return '<div class="tags">' + ['manager', 'task', 'idea'].map(t => '<button type="button" class="tag' + (t === tag ? ' sel' : '') + '" data-id="' + id + '" data-tag="' + t + '">' + t + '</button>').join('') + '</div>'
-    + '<button type="button" class="send' + (n.sent && !u.err && !u.msg ? ' sent' : '') + (u.err ? ' err' : '') + '" data-id="' + id + '"' + (u.busy ? ' disabled' : '') + '>' + label + '</button>';
+  const label = u.busy ? 'Sending…' : u.msg ? u.msg : armed ? 'Tap again to send again' : n.sent ? 'Sent ✓ (' + sentTo(n.sent) + ')' : 'Send to manager';
+  return '<button type="button" class="send' + (n.sent && !u.err && !u.msg ? ' sent' : '') + (u.err ? ' err' : '') + '" data-id="' + id + '"' + (u.busy ? ' disabled' : '') + '>' + label + '</button>';
 }
 async function sendNote(id){
   const n = server.find(x => x.id === id); if (!n) return;
@@ -232,7 +231,7 @@ async function sendNote(id){
   u.armed = 0; u.busy = true; u.msg = ''; u.err = false; render();
   try {
     const r = await fetch('/api/notes/' + encodeURIComponent(id) + '/send', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                                                              body: JSON.stringify({tag: u.tag || (n.sent && n.sent.tag) || 'manager'})});
+                                                                              body: JSON.stringify({tag: 'manager'})});
     const j = await r.json().catch(() => ({}));
     if (r.ok){ n.sent = j.sent; u.msg = j.warning ? 'Sent ✓ — ' + j.warning : ''; }
     else { u.err = true; u.msg = j.error || ('error ' + r.status); }
@@ -259,7 +258,6 @@ async function copyNote(id){
 }
 listEl.addEventListener('click', e => {
   let b = e.target.closest('.copy'); if (b) return copyNote(b.dataset.id);
-  b = e.target.closest('.tag'); if (b){ const u = sendUi.get(b.dataset.id) || {}; u.tag = b.dataset.tag; sendUi.set(b.dataset.id, u); return render(); }
   b = e.target.closest('.send'); if (b) sendNote(b.dataset.id);
 });
 let polling = null;

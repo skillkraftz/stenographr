@@ -172,7 +172,7 @@ dashbeam_url = \"http://127.0.0.1:$FDPORT\""
 post "$W/fx/android.webm" mmmmmmmm-0001 audio/webm "groceries" >/dev/null; post "$W/fx/android.webm" mmmmmmmm-0002 audio/webm "" >/dev/null
 waitfor mmmmmmmm-0001 done; waitfor mmmmmmmm-0002 done
 send() { curl -s -o "$W/send.out" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"tag\": \"$2\"}" "$URL/api/notes/$1/send"; }
-check "the page has a Send to manager button and the three tags" 'curl -s $URL/ | grep -q "Send to manager" && curl -s $URL/ | grep -q "data-tag=" && curl -s $URL/ | grep -q "task" && curl -s $URL/ | grep -q "idea"'
+check "the page has one Send to manager button and no tag chips; auto-delivered notes read Sent (to the manager / comment on #N)" 'curl -s $URL/ | grep -q "Send to manager" && ! curl -s $URL/ | grep -q "data-tag=" && ! curl -s $URL/ | grep -q "class=\"tags\"" && curl -s $URL/ | grep -q "comment on #" && curl -s $URL/ | grep -q "to the manager"'
 check "send: 200, dashbeam got {text, tag, source: steno}, the title in front of the text" '[[ $(send mmmmmmmm-0001 manager) == 200 ]] && "$PY" - "$W" <<"PY"
 import json, sys
 m = [json.loads(l) for l in open(sys.argv[1] + "/memos")]
@@ -194,6 +194,49 @@ from stenographr import config
 assert config.Config().phone_dashbeam_url == "http://127.0.0.1:3140"
 assert config.load(sys.argv[1]).phone_dashbeam_url.startswith("http://127.0.0.1:")
 PY'
+stop
+
+# ---- X-Deliver: the note goes to dashbeam by itself when its text is ready (memo or ticket comment), retried, then "not delivered"
+stop; fresh; : > "$W/memos"; rm -f "$W/memos.comments" "$W/memos.down" "$W/memos.attempts"
+"$PY" "$PROJECT/tests/fakedashbeam.py" "$W/memos" > "$W/fd.port" & FDPID=$!
+for _ in $(seq 100); do [[ -s $W/fd.port ]] && break; sleep 0.1; done; FDPORT=$(cat "$W/fd.port")
+FDCONF="[phone]
+dashbeam_url = \"http://127.0.0.1:$FDPORT\""
+postd() {      # postd ID DELIVER [TITLE]: upload with X-Deliver; prints the HTTP status
+  curl -s -o "$W/post.out" -w '%{http_code}' -X POST --data-binary "@$W/fx/android.webm" -H "Content-Type: audio/webm" -H "X-Note-Id: $1" \
+       -H "X-Deliver: $2" -H "X-Title: ${3:-}" -H "X-Duration: 2" "$URL/api/notes"
+}
+waitdel() { for _ in $(seq 200); do [[ $(field "$1" delivery) == "$2" ]] && return 0; sleep 0.1; done; return 1; }
+start "$FDCONF"
+check "X-Deliver: manager: after transcription the memo arrives by itself {text, tag manager, source steno}; the notes list says deliver, delivery sent, sent.to" '[[ $(postd pppppppp-0001 manager groceries) == 200 ]] && waitdel pppppppp-0001 sent && [[ $(field pppppppp-0001 deliver) == manager ]] && "$PY" - "$W" "$URL" <<"PY"
+import json, sys, urllib.request
+m = [json.loads(l) for l in open(sys.argv[1] + "/memos")]
+assert m == [{"text": "groceries: Phone note text.", "tag": "manager", "source": "steno"}], m
+n = json.load(urllib.request.urlopen(sys.argv[2] + "/api/notes"))[0]
+assert n["deliver"] == "manager" and n["delivery"] == "sent" and n["sent"]["to"] == "manager", n
+PY'
+check "X-Deliver: task:38: a comment {text, source steno} goes to /api/tasks/38/comment, comment_id kept, no memo" '[[ $(postd pppppppp-0002 task:38) == 200 ]] && waitdel pppppppp-0002 sent && [[ $(cat "$W/memos.comments") == "{\"task\": 38, \"text\": \"Phone note text.\", \"source\": \"steno\"}" && $(wc -l < "$W/memos") == 1 ]] && curl -s "$URL/api/notes" | grep -q "\"comment_id\": 78"'
+check "delivered once: a retry of the upload and a restart post nothing again; a note without X-Deliver has delivery none" 'postd pppppppp-0002 task:38 >/dev/null; stop; start "$FDCONF"; sleep 1.5; [[ $(wc -l < "$W/memos") == 1 && $(wc -l < "$W/memos.comments") == 1 && $(field pppppppp-0002 delivery) == sent ]] && [[ $(post "$W/fx/android.webm" pppppppp-0003 audio/webm) == 200 ]] && waitfor pppppppp-0003 done && [[ $(field pppppppp-0003 delivery) == none && $(field pppppppp-0003 deliver) == "" || $(field pppppppp-0003 deliver) == None ]]'
+check "a bad X-Deliver (shout, task:, task:x1, ../) is 400 and saves nothing" '[[ $(postd pppppppp-0004 shout) == 400 && $(postd pppppppp-0004 task:) == 400 && $(postd pppppppp-0004 task:x1) == 400 && $(postd pppppppp-0004 ../x) == 400 && ! -e $A/phone/pppppppp-0004.json ]]'
+stop; : > "$W/memos"; rm -f "$W/memos.comments"; touch "$W/memos.down"
+export STENO_PHONE_RETRY_SECS=0.5
+start "$FDCONF"
+postd qqqqqqqq-0001 task:9 down >/dev/null
+check "dashbeam down: the note is kept, delivery is retried (3 tries in all), then not_delivered; the reasons are in steno.log" 'waitdel qqqqqqqq-0001 not_delivered && [[ $(wc -l < "$W/memos.attempts") == 3 && $(field qqqqqqqq-0001 status) == done && $(field qqqqqqqq-0001 text) == "Phone note text." ]] && grep -q "ERROR qqqqqqqq-0001 delivery to task:9 failed (try 1/3)" "$LOG" && grep -q "giving up" "$LOG"'
+check "after giving up: no more tries, the manual Send button still works (and marks it sent)" 'sleep 1.5; [[ $(wc -l < "$W/memos.attempts") == 3 ]] && rm "$W/memos.down" && [[ $(send qqqqqqqq-0001 manager) == 200 && $(field qqqqqqqq-0001 delivery) == sent ]] && [[ $(wc -l < "$W/memos") == 1 ]]'
+stop; touch "$W/memos.down"; rm -f "$W/memos.attempts"; : > "$W/memos"
+start "$FDCONF"
+postd qqqqqqqq-0002 manager >/dev/null
+check "a failed try then dashbeam back: the next worker pass delivers it (retrying shown meanwhile)" 'waitdel qqqqqqqq-0002 retrying && rm "$W/memos.down" && waitdel qqqqqqqq-0002 sent && [[ $(wc -l < "$W/memos") == 1 ]]'
+stop; touch "$W/memos.down"; export STENO_PHONE_RETRY_SECS=0.3
+printf '{"id": "qqqqqqqq-0003", "start": "%sT12:12:12", "title": "", "seconds": 2.0, "audio": "audio/x.webm", "status": "done", "text": "Left over text.", "error": "", "deliver": "manager", "delivery": {"state": "pending", "tries": 0}}' "$DAY" > "$A/phone/qqqqqqqq-0003.json"
+rm "$W/memos.down"; start "$FDCONF"
+check "restart: a done note whose delivery was still open is delivered" 'waitdel qqqqqqqq-0003 sent && [[ $(tail -1 "$W/memos") == *"Left over text."* ]]'
+unset STENO_PHONE_RETRY_SECS
+stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
+fresh; FAKE_ENGINE_FAIL=1 start ""
+postd rrrrrrrr-0001 manager >/dev/null
+check "failed transcription with X-Deliver: delivery is not_delivered (nothing to send)" 'waitfor rrrrrrrr-0001 failed && waitdel rrrrrrrr-0001 not_delivered'
 stop
 
 # ---- Host / Origin check, worker niceness

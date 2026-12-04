@@ -23,6 +23,7 @@ import os
 import queue
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,6 +41,9 @@ HOST = "127.0.0.1"
 NICE = 10                                                # the transcription worker yields to live dictation
 TAGS = ("manager", "task", "idea")
 DASHBEAM_TIMEOUT = 5.0                                   # seconds; dashbeam is on this machine
+DELIVER_TRIES = 3                                        # automatic delivery (X-Deliver): tries, then "not delivered"
+DELIVER_RETRY_SECS = 300.0                               # between tries: 3 tries over ~10 min (env STENO_PHONE_RETRY_SECS, for tests)
+_DELIVER = re.compile(r"^(manager|task:[0-9]{1,9})$")
 _ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _EXT = {"audio/webm": "webm", "video/webm": "webm", "audio/mp4": "m4a", "video/mp4": "m4a", "audio/x-m4a": "m4a",
         "audio/aac": "aac", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav"}
@@ -116,7 +120,7 @@ class Store:
             except OSError as e:
                 self.log.error(nid, f"could not save the note state: {type(e).__name__}: {e}")
 
-    def add(self, nid: str, tmp: Path, ctype: str, title: str, seconds: float) -> dict:
+    def add(self, nid: str, tmp: Path, ctype: str, title: str, seconds: float, deliver: str | None = None) -> dict:
         """The upload is complete in `tmp`: give it its place in audio/, record it, queue it. Idempotent per id."""
         with self.lock:
             if nid in self.notes:                        # the page retried an upload that had in fact arrived
@@ -135,6 +139,8 @@ class Store:
             tmp.unlink()
             n = {"id": nid, "start": start.isoformat(), "title": title, "seconds": seconds,
                  "audio": f"audio/{dest.name}", "status": "queued", "text": "", "error": ""}
+            if deliver:
+                n["deliver"], n["delivery"] = deliver, {"state": "pending", "tries": 0}
             self.notes[nid] = n
             self._save(n)
         self.log.info(nid, f"upload saved: {n['audio']} ({dest.stat().st_size} bytes), queued")
@@ -167,9 +173,78 @@ class Store:
             rows = [dict(n) for n in self.notes.values() if n["start"].startswith(day)]
         rows.sort(key=lambda n: n["start"])
         return [{"id": n["id"], "time": n["start"][11:16], "title": n["title"], "status": n["status"],
-                 "text": n["text"], "error": n["error"], "sent": n.get("sent")} for n in rows]
+                 "text": n["text"], "error": n["error"], "sent": n.get("sent"), "deliver": n.get("deliver"),
+                 "delivery": (n.get("delivery") or {}).get("state", "none")} for n in rows]
 
-    # ---- send to the manager (dashbeam's memo inbox, server to server)
+    # ---- send to dashbeam (server to server)
+
+    def _post(self, path: str, payload: dict) -> dict:
+        """POST JSON to dashbeam; the answer's JSON. Raises OSError/ValueError unless dashbeam said {"ok": true}."""
+        req = urllib.request.Request(self.cfg.phone_dashbeam_url.rstrip("/") + path, method="POST",
+                                     data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=DASHBEAM_TIMEOUT) as r:
+            ans = json.loads(r.read() or b"{}")
+        if not ans.get("ok"):
+            raise ValueError("dashbeam answered without ok")
+        return ans
+
+    @staticmethod
+    def _delivered(n: dict) -> dict:
+        """The state update for a note that has reached dashbeam (by hand or automatically): no more automatic tries."""
+        return {"delivery": {**(n.get("delivery") or {}), "state": "sent"}} if n.get("deliver") else {}
+
+    def _delivery_text(self, n: dict) -> str:
+        text, title = n["text"].strip(), clean_title(n["title"])
+        return text if title == "unknown" else f"{title}: {text}"
+
+    def deliver(self, nid: str) -> None:
+        """One automatic delivery try for a done note that came with X-Deliver. Delivered once: a note that is already
+        `sent` is never posted again. Failure: tries counted, next try later, after DELIVER_TRIES the state is not_delivered."""
+        with self.lock:
+            n = dict(self.notes.get(nid) or {})
+        d = n.get("delivery") or {}
+        if not n.get("deliver") or d.get("state") not in ("pending", "retrying") or n["status"] not in ("done", "failed"):
+            return
+        if n["status"] == "failed" or not n["text"].strip():
+            self.update(nid, delivery={**d, "state": "not_delivered", "why": "no text to deliver"})
+            self.log.error(nid, "delivery: the note has no text")
+            return
+        where = n["deliver"]
+        try:
+            if where == "manager":
+                ans = self._post("/api/memo", {"text": self._delivery_text(n), "tag": "manager", "source": "steno"})
+            else:
+                ans = self._post(f"/api/tasks/{where.split(':', 1)[1]}/comment", {"text": self._delivery_text(n), "source": "steno"})
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            tries = d.get("tries", 0) + 1
+            gave_up = tries >= DELIVER_TRIES
+            retry = float(os.environ.get("STENO_PHONE_RETRY_SECS") or DELIVER_RETRY_SECS)
+            self.update(nid, delivery={"state": "not_delivered" if gave_up else "retrying", "tries": tries, "why": f"{type(e).__name__}: {e}"[:200],
+                                       "next": 0 if gave_up else time.time() + retry})
+            self.log.error(nid, f"delivery to {where} failed (try {tries}/{DELIVER_TRIES}): {type(e).__name__}: {e}"
+                                + (": giving up" if gave_up else ""))
+            return
+        sent = {"tag": "manager", "to": where, "at": dt.datetime.now().replace(microsecond=0).isoformat()}
+        if "comment_id" in ans:
+            sent["comment_id"] = ans["comment_id"]
+        self.update(nid, sent=sent, delivery={"state": "sent", "tries": d.get("tries", 0) + 1})
+        self.log.info(nid, f"delivered to {where}")
+
+    def deliver_due(self) -> None:
+        """Every note whose delivery is pending, or retrying and due (after a restart too)."""
+        now = time.time()
+        with self.lock:
+            ids = [n["id"] for n in sorted(self.notes.values(), key=lambda n: n["start"])
+                   if (n.get("delivery") or {}).get("state") == "pending" and n["status"] in ("done", "failed")
+                   or (n.get("delivery") or {}).get("state") == "retrying" and (n["delivery"].get("next") or 0) <= now]
+        for nid in ids:
+            self.deliver(nid)
+
+    def has_retrying(self) -> bool:
+        with self.lock:
+            return any((n.get("delivery") or {}).get("state") == "retrying" for n in self.notes.values())
+
+    # ---- send to the manager (dashbeam's memo inbox, by the button)
 
     def send_to_manager(self, nid: str, tag: str) -> tuple[int, dict]:
         """POST the note's clean text (title first, if set) to dashbeam's /api/memo. (http status, json answer).
@@ -186,19 +261,13 @@ class Store:
         title = clean_title(n["title"])
         if title != "unknown":
             text = f"{title}: {text}"
-        req = urllib.request.Request(self.cfg.phone_dashbeam_url.rstrip("/") + "/api/memo", method="POST",
-                                     data=json.dumps({"text": text, "tag": tag, "source": "steno"}).encode(),
-                                     headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=DASHBEAM_TIMEOUT) as r:
-                ans = json.loads(r.read() or b"{}")
-            if not ans.get("ok"):
-                raise ValueError("dashbeam answered without ok")
+            ans = self._post("/api/memo", {"text": text, "tag": tag, "source": "steno"})
         except (OSError, ValueError, urllib.error.URLError) as e:      # HTTPError is an OSError
             self.log.error(nid, f"send to manager failed: {type(e).__name__}: {e}")
             return 502, {"error": "dashbeam not reachable"}
-        sent = {"tag": tag, "at": dt.datetime.now().replace(microsecond=0).isoformat()}
-        self.update(nid, sent=sent)
+        sent = {"tag": tag, "to": "manager", "at": dt.datetime.now().replace(microsecond=0).isoformat()}
+        self.update(nid, sent=sent, **self._delivered(n))
         self.log.info(nid, f"sent to the manager as {tag}")
         out = {"sent": sent}
         for k in ("task_id", "warning"):
@@ -214,8 +283,13 @@ class Store:
         except OSError:         # is lowered; the web handlers and the rest of the process keep their priority
             pass
         engines: Engines | None = None
+        self.deliver_due()                               # after a restart: deliveries that were still open
         while True:
-            nid = self.q.get()
+            try:
+                nid = self.q.get(timeout=5)
+            except queue.Empty:
+                self.deliver_due()                       # retries that are due
+                continue
             if engines is None:
                 engines = Engines(self.cfg, self.log)
             try:
@@ -224,6 +298,7 @@ class Store:
                 self.log.error(nid, f"{type(e).__name__}: {e}")
                 self._fail(nid, "transcription failed")
                 engines = None                           # e.g. a model that failed to load gets a fresh try next time
+            self.deliver(nid)                            # a no-op unless the upload had X-Deliver
             if self.q.empty():
                 engines = None                           # burst over: free the model
 
@@ -360,6 +435,9 @@ def make_handler(store: Store, max_bytes: int, version: str):
                 size = int(self.headers.get("Content-Length", ""))
             except ValueError:
                 return self._json(411, {"error": "Content-Length required"}, close=True)
+            dv = self.headers.get("X-Deliver", "").strip()
+            if dv and not _DELIVER.match(dv):
+                return self._json(400, {"error": "bad X-Deliver: use manager or task:<id>"}, close=True)
             if size > max_bytes:
                 return self._json(413, {"error": f"too large (max {max_bytes // 1024 // 1024} MB)"}, close=True)
             if size <= 0:
@@ -370,6 +448,7 @@ def make_handler(store: Store, max_bytes: int, version: str):
             except ValueError:
                 seconds = 0.0
             title = urllib.parse.unquote(self.headers.get("X-Title", ""))[:200]
+            deliver = self.headers.get("X-Deliver", "").strip() or None
             tmp = store.dir / f".{nid}.{threading.get_ident()}.upload"
             got = 0
             try:
@@ -385,12 +464,12 @@ def make_handler(store: Store, max_bytes: int, version: str):
                 if got != size:                          # the connection broke: the page retries the whole thing
                     tmp.unlink(missing_ok=True)
                     return self._json(408, {"error": "incomplete upload"}, close=True)    # not 400: the page retries it
-                n = store.add(nid, tmp, ctype, title, seconds)
+                n = store.add(nid, tmp, ctype, title, seconds, deliver)
             except OSError as e:
                 store.log.error(nid, f"upload not saved: {type(e).__name__}: {e}")
                 tmp.unlink(missing_ok=True)
                 return self._json(500, {"error": "could not save the audio"}, close=True)
-            self._json(200, {"id": n["id"], "status": n["status"]})
+            self._json(200, {"id": n["id"], "status": n["status"], "deliver": n.get("deliver")})
 
         def do_PUT(self):
             if self._allowed():
