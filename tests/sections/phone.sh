@@ -164,6 +164,38 @@ rm "$F15"; start ""
 check "server start also backfills" '[[ -f $F15 ]]'
 stop
 
+# ---- Send to manager: the server posts the note's text to dashbeam (a fake one here)
+stop; fresh; : > "$W/memos"; "$PY" "$PROJECT/tests/fakedashbeam.py" "$W/memos" > "$W/fd.port" & FDPID=$!
+for _ in $(seq 100); do [[ -s $W/fd.port ]] && break; sleep 0.1; done; FDPORT=$(cat "$W/fd.port")
+start "[phone]
+dashbeam_url = \"http://127.0.0.1:$FDPORT\""
+post "$W/fx/android.webm" mmmmmmmm-0001 audio/webm "groceries" >/dev/null; post "$W/fx/android.webm" mmmmmmmm-0002 audio/webm "" >/dev/null
+waitfor mmmmmmmm-0001 done; waitfor mmmmmmmm-0002 done
+send() { curl -s -o "$W/send.out" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"tag\": \"$2\"}" "$URL/api/notes/$1/send"; }
+check "the page has a Send to manager button and the three tags" 'curl -s $URL/ | grep -q "Send to manager" && curl -s $URL/ | grep -q "data-tag=" && curl -s $URL/ | grep -q "task" && curl -s $URL/ | grep -q "idea"'
+check "send: 200, dashbeam got {text, tag, source: steno}, the title in front of the text" '[[ $(send mmmmmmmm-0001 manager) == 200 ]] && "$PY" - "$W" <<"PY"
+import json, sys
+m = [json.loads(l) for l in open(sys.argv[1] + "/memos")]
+assert m == [{"text": "groceries: Phone note text.", "tag": "manager", "source": "steno"}], m
+PY'
+check "send: a note without a title is sent as its bare text; task tag passes through and task_id is returned" '[[ $(send mmmmmmmm-0002 task) == 200 ]] && grep -q "\"task_id\": 7" "$W/send.out" && [[ $(tail -1 "$W/memos") == "{\"text\": \"Phone note text.\", \"tag\": \"task\", \"source\": \"steno\"}" ]]'
+check "send is remembered in the note state (api and <id>.json), also after a restart" '[[ $(field mmmmmmmm-0001 sent) == *manager* ]] && grep -q "\"sent\": {\"tag\": \"manager\"" "$A/phone/mmmmmmmm-0001.json" && stop && start "[phone]
+dashbeam_url = \"http://127.0.0.1:$FDPORT\"" && [[ $(field mmmmmmmm-0001 sent) == *manager* && $(field mmmmmmmm-0002 sent) == *task* ]]'
+check "send: bad tag 400, unknown note 404, a non-JSON body 400; nothing reaches dashbeam" 'N=$(wc -l < "$W/memos"); [[ $(send mmmmmmmm-0001 shout) == 400 && $(send nnnnnnnn-9999 idea) == 404 && $(curl -s -o /dev/null -w %{http_code} -X POST -d "nope" $URL/api/notes/mmmmmmmm-0001/send) == 400 && $(wc -l < "$W/memos") == $N ]]'
+check "send: a cross-origin POST is 403" '[[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"tag\":\"idea\"}" -H "Origin: https://evil.example" $URL/api/notes/mmmmmmmm-0002/send) == 403 ]]'
+stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
+fresh; start "[phone]
+dashbeam_url = \"http://127.0.0.1:$FDPORT\""
+post "$W/fx/android.webm" mmmmmmmm-0003 audio/webm "down" >/dev/null; waitfor mmmmmmmm-0003 done
+check "dashbeam down: 502 'dashbeam not reachable', the note is not marked sent, the error is in steno.log" '[[ $(send mmmmmmmm-0003 manager) == 502 ]] && grep -q "dashbeam not reachable" "$W/send.out" && [[ -z $(field mmmmmmmm-0003 sent) || $(field mmmmmmmm-0003 sent) == None ]] && grep -q "ERROR mmmmmmmm-0003 send to manager failed" "$LOG"'
+check "default dashbeam URL is http://127.0.0.1:3140, [phone] dashbeam_url overrides it" '"$PY" - "$W/config.toml" <<"PY"
+import sys
+from stenographr import config
+assert config.Config().phone_dashbeam_url == "http://127.0.0.1:3140"
+assert config.load(sys.argv[1]).phone_dashbeam_url.startswith("http://127.0.0.1:")
+PY'
+stop
+
 # ---- Host / Origin check, worker niceness
 stop; fresh; start ""
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
