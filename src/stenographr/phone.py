@@ -66,11 +66,17 @@ def saved_at(n: dict) -> str:
 
 
 def note_file(archive: Path, n: dict) -> Path:
-    """<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title-slug].txt: the same name every time for the same note."""
+    """<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title-slug].txt: the same name every time for the same note.
+    The folder is the day the note was SAVED (like the page's list and the daily file). Files written by older
+    versions sit in the folder of the start day; where one exists it is used as it is, so nothing is written twice."""
     start = dt.datetime.fromisoformat(n["start"])
     title = clean_title(n["title"])
     slug = "" if title == "unknown" else re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-")
-    return archive / "phone" / f"{start:%Y-%m-%d}" / (f"{start:%H-%M-%S}-{slug}.txt" if slug else f"{start:%H-%M-%S}.txt")
+    name = f"{start:%H-%M-%S}-{slug}.txt" if slug else f"{start:%H-%M-%S}.txt"
+    old = archive / "phone" / f"{start:%Y-%m-%d}" / name
+    if old.exists():
+        return old
+    return archive / "phone" / saved_at(n)[:10] / name
 
 
 def note_text(archive: Path, n: dict) -> str:

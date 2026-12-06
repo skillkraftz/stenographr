@@ -82,7 +82,7 @@ refused with the `rm` to redo it (exit 1), nothing is overwritten. A video witho
 
 ## srt
 
-`stenographr srt FILE.txt` writes `FILE.srt` next to it (replacing an existing one; never automatic).
+`stenographr srt FILE.txt` writes `FILE.srt` next to it (replacing an existing one; never automatic; it refuses an `.srt` or a file without timed lines instead of writing an empty one).
 
 ## keybinding
 

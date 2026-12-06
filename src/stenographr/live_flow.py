@@ -174,7 +174,8 @@ class LiveFlow:
         again = () if self.popup else ("new",)
         if not text:
             self.state.go(P.REVIEW)
-            self.view.status("No speech heard.")
+            failed = session.result.status if session.result and session.result.status.startswith("FAILED") else ""
+            self.view.status(f"Recording failed, nothing heard: {failed} (the audio is kept)" if failed else "No speech heard.")
             self.view.buttons(*again, "close")
             return
         self.view.write_log(text)
@@ -254,16 +255,19 @@ class LiveFlow:
 
     def _choose(self, choice: str, claude_session: str | None = None, pane: str | None = None) -> None:
         status = self.session.deliver(choice, claude_session, pane)
+        recording_failed = False
         if status.startswith("FAILED"):
-            if self.session.done:                      # nothing left to retry
-                self._error(status)
+            if self.session.done:                      # the delivery went through; the FAILED is the recording's own end (mic gone mid-take)
+                recording_failed = True
             else:                                      # a failed delivery: back to Review, text and all buttons stay
                 self.state.go(P.REVIEW)
                 self.view.status(f"{status} · try again or use another button")
                 self.view.buttons(*self._review_buttons())
-            return
+                return
         word = {"copy": "copied", "new": "new take", "close": "closed",
                 "append": f"appended to claude {claude_session}", "send": f"sent to claude {claude_session}"}[choice]
+        if recording_failed:
+            word += " (the recording had stopped early, see steno.log)"
         self.last = (word, dt.datetime.now().strftime("%H:%M"))
         self.session = None
         if self.popup or choice == "close":

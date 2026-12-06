@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fake pw-record. Logs its arguments to $FAKE_PW_LOG. FAKE_PW_FAIL=1: exit 1 at once.
+# Fake pw-record. Logs its arguments to $FAKE_PW_LOG. FAKE_PW_FAIL=1: exit 1 at once. FAKE_PW_DIE=1: exit after its last chunk (the mic went away).
 #  to a file:  writes FAKE_PW_SECONDS (12) of silent stereo f32 at once, then runs until SIGINT/SIGTERM
 #  to stdout ("-"): FAKE_PW_CHUNKS (3) chunks of FAKE_ENGINE_SECONDS (5) s each; before chunk N>1 it waits for
 #                   $FAKE_PW_GATE/goN if FAKE_PW_GATE is set; then runs until killed
@@ -21,4 +21,5 @@ if [ "$last" = "-" ]; then
 else
   head -c $(( ${FAKE_PW_SECONDS:-12} * rate * 8 )) /dev/zero > "$last"
 fi
+[ "$FAKE_PW_DIE" = 1 ] && { kill $SP 2>/dev/null; exit 0; }
 wait $SP

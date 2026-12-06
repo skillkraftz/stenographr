@@ -116,7 +116,7 @@ def cmd_srt(args) -> int:
     src = Path(args.file)
     try:
         print(write_srt(src))
-    except OSError as e:
+    except (OSError, ValueError) as e:                   # ValueError: not UTF-8 text
         print(f"stenographr: {e}", file=sys.stderr)
         return 1
     return 0
@@ -247,7 +247,14 @@ def main(argv: list[str] | None = None) -> int:
     u = sub.add_parser("update", help="git pull --ff-only the source checkout (clean main only); reinstall if pyproject changed")
     u.set_defaults(fn=cmd_update)
     args = ap.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except configmod.ConfigError as e:                   # a broken config file: one line, not a traceback (Ctrl+` shows nothing at all)
+        print(f"stenographr: {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:                            # Ctrl+C at a prompt (recall) or while starting up
+        print(file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

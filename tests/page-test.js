@@ -115,7 +115,7 @@ async function run(hooks, media, testCode){
 
   // a recording cut off by a reload: its chunks are found on the next load, offered, and uploaded on request
   stores = {pending: new Map(), chunks: new Map()};
-  stores.chunks.set('r1:000001', {k: 'r1:000001', rid: 'r1', type: 'audio/webm', t0: 1000, at: 5000, blob: new Blob(['bb'])});
+  stores.chunks.set('r1:000001', {k: 'r1:000001', rid: 'r1', type: 'audio/webm', t0: 1000, at: 5000, title: 'Garden plan', blob: new Blob(['bb'])});
   stores.chunks.set('r1:000000', {k: 'r1:000000', rid: 'r1', type: 'audio/webm', t0: 1000, at: 3000, blob: new Blob(['aa'])});
   h = {calls: []};
   r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores}, `
@@ -123,9 +123,11 @@ async function run(hooks, media, testCode){
     const list = [...pending.values()]; const before = hooks.calls.filter(c => c[1] === 'POST').length;
     const html = listEl.innerHTML;
     await keepRecovered(list[0]); await new Promise(r => setImmediate(r));
-    return {n: list.length, state: list[0].state, size: list[0].blob.size, secs: list[0].seconds, before, html};`);
+    return {n: list.length, title: list[0].title, state: list[0].state, size: list[0].blob.size, secs: list[0].seconds, before, html};`);
   check('leftover chunks: offered as one interrupted recording (4 bytes, 4 s), not uploaded by itself', r.n === 1 && r.size === 4 && r.secs === 4 && r.before === 0 && /Interrupted recording/.test(r.html) && /data-act="upload"/.test(r.html));
   check('leftover chunks: Upload sends the whole recording and clears the chunks', h.calls.some(c => c[1] === 'POST' && c[2] === 4) && stores.chunks.size === 0);
+
+  check('leftover chunks: the title typed during the recording is kept', r.title === 'Garden plan' && /Garden plan/.test(r.html));
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log('FAIL harness: ' + e.stack); process.exit(1); });

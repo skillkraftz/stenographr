@@ -47,23 +47,36 @@ _SECTIONS = {
 }
 
 
+class ConfigError(Exception):
+    """The config file is unreadable or wrong: the message says which file and what."""
+
+
 def load(path: str | os.PathLike | None = None) -> Config:
     p = Path(path or os.environ.get("STENOGRAPHR_CONFIG") or DEFAULT_PATH)
     cfg = Config()
     if not p.exists():
         return cfg
-    data = tomllib.loads(p.read_text())
+    try:
+        data = tomllib.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:                   # ValueError: TOMLDecodeError and bad UTF-8
+        raise ConfigError(f"cannot read the config {p}: {e}") from None
     known = {f.name: f for f in fields(Config)}
     for section, keys in data.items():
         if not isinstance(keys, dict):
-            raise ValueError(f"{p}: [{section}] must be a table")
+            raise ConfigError(f"{p}: [{section}] must be a table")
         for k, v in keys.items():
             if k == "name" and section == "engine":
                 k = "engine"
             if section == "phone":
                 k = "phone_" + k
             if k not in known:
-                raise ValueError(f"{p}: unknown key [{section}] {k}")
+                raise ConfigError(f"{p}: unknown key [{section}] {k}")
+            dflt = getattr(cfg, k)
+            want = str if isinstance(dflt, Path) else type(dflt)
+            if not isinstance(v, want) or (want is int and isinstance(v, bool)):
+                raise ConfigError(f"{p}: [{section}] {k} must be {dict([(str, 'a string'), (int, 'a number'), (list, 'a list')])[want]}")
+            if k == "busy_processes" and not all(isinstance(x, str) for x in v):
+                raise ConfigError(f"{p}: [{section}] {k} must be a list of strings")
             if k in ("models", "archive"):
                 v = Path(os.path.expanduser(v))
             setattr(cfg, k, v)

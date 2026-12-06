@@ -93,6 +93,19 @@ check "queue: the model is loaded once for the burst, not once per note" '[[ $(w
 unset FAKE_ENGINE_CLEAN_SEQ FAKE_ENGINE_CLEAN_DELAY FAKE_ENGINE_COUNT
 
 # ---- a failed transcription keeps the audio and marks the note
+check "text file folder = the day the note was saved (a note that started before midnight), an old file in the start-day folder is reused" '"$PY" - "$A" <<"PY"
+import sys
+from pathlib import Path
+from stenographr.phone import write_note_file, note_file
+a = Path(sys.argv[1])
+n = {"start": "2026-02-03T23:59:30", "saved": "2026-02-04T00:00:10", "title": "Late", "seconds": 40, "audio": "audio/x.webm", "text": "one"}
+assert note_file(a, n) == a / "phone" / "2026-02-04" / "23-59-30-late.txt", note_file(a, n)
+assert write_note_file(a, n) is True and (a / "phone" / "2026-02-04" / "23-59-30-late.txt").is_file()
+old = {"start": "2026-02-05T23:59:30", "saved": "2026-02-06T00:00:10", "title": "Late", "seconds": 40, "audio": "audio/y.webm", "text": "two"}
+(a / "phone" / "2026-02-05").mkdir(parents=True); (a / "phone" / "2026-02-05" / "23-59-30-late.txt").write_text("by an older version")
+assert note_file(a, old) == a / "phone" / "2026-02-05" / "23-59-30-late.txt"
+assert write_note_file(a, old) is False and not (a / "phone" / "2026-02-06").exists()
+PY'
 stop; fresh; FAKE_ENGINE_FAIL=1 start ""
 post "$W/fx/android.webm" eeeeeeee-0004 audio/webm "Will fail" >/dev/null
 check "failed transcription: note marked failed, audio kept, FAILED block in the daily file, reason in steno.log" 'waitfor eeeeeeee-0004 failed && ls "$A"/audio/*-phone.webm >/dev/null && tail -1 "$DAILY" | grep -qE "· FAILED: transcription failed, see steno.log$" && grep -q "ERROR eeeeeeee-0004 RuntimeError: fake model load failure" "$LOG"'

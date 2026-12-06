@@ -68,6 +68,7 @@ class LiveApp(App):
         super().__init__()
         self.popup, self.closing = popup, False
         self._texts = {"status": "", "last": ""}
+        self._log_what = None                          # what the log shows, to draw it again after a resize: ("live", lines, partial) | ("text", text)
         self.flow = LiveFlow(cfg, log, requested, popup, self)      # the state and what happens when; this class draws it
 
     # what tests and live.run() reach for: the flow's state
@@ -131,6 +132,8 @@ class LiveApp(App):
 
     def on_resize(self, event) -> None:
         self._layout()
+        if self._log_what:                             # RichLog wraps when it writes: after a resize the old wrapping is cut off or wasted
+            self.set_timer(0.1, self._redraw_log)           # after the log has its new width
 
     def status(self, text: str) -> None:
         self._texts["status"] = text
@@ -176,6 +179,7 @@ class LiveApp(App):
 
     def render_live(self, lines: list[str], partial: str) -> None:
         """The finished lines plus the line in progress (RichLog only appends, so it is redrawn)."""
+        self._log_what = ("live", list(lines), partial)
         log = self.query_one("#log", RichLog)
         log.clear()
         for t in lines:
@@ -184,10 +188,20 @@ class LiveApp(App):
             log.write(partial)
 
     def clear_log(self) -> None:
+        self._log_what = None
         self.query_one("#log", RichLog).clear()
 
     def write_log(self, text: str) -> None:
+        self._log_what = ("text", text)
         self.query_one("#log", RichLog).write(text)
+
+    def _redraw_log(self) -> None:
+        what = self._log_what
+        if what and what[0] == "live":
+            self.render_live(what[1], what[2])
+        elif what:
+            self.clear_log()
+            self.write_log(what[1])
 
     def set_claude_enabled(self, on: bool) -> None:
         for bid in ("append", "send"):
