@@ -155,6 +155,9 @@ def cmd_recall(args) -> int:
 
 def cmd_phone(args) -> int:
     from . import phone, phone_ctl
+    if args.demo:       # made-up notes, no config, no archive, no engine
+        from . import phone_demo
+        return phone_demo.run(args.port if args.port is not None else 3111, _version())
     cfg, log = _cfg_log(args)
     port = args.port or cfg.phone_port
     if args.install:
@@ -239,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="`tailscale serve` the page on the tailnet (HTTPS, never Funnel); `off` undoes it")
     ph.add_argument("--backfill", action="store_true", help="write the text file (<archive>/phone/<day>/) of every finished note that lacks one, then exit (also done at server start)")
     ph.add_argument("--device", choices=["cpu", "gpu", "auto"], help="default: cpu (config [device] device overrides)")
+    ph.add_argument("--demo", action="store_true", help="serve the page with made-up notes (for screenshots); touches no config, archive or service")
     ph.set_defaults(fn=cmd_phone)
     u = sub.add_parser("update", help="git pull --ff-only the source checkout (clean main only); reinstall if pyproject changed")
     u.set_defaults(fn=cmd_update)
