@@ -51,7 +51,7 @@ def make_store(root: Path) -> DemoStore:
     for i, (hhmm, title, status, text, sent, deliver, state) in enumerate(SEEDS, 1):
         start = dt.datetime.combine(day, dt.time.fromisoformat(hhmm))
         n = {"id": f"demo-note-{i:04d}", "start": start.isoformat(), "title": title, "seconds": 20 + i * 17, "audio": f"audio/demo-{i}.webm",
-             "status": status, "text": text, "error": "transcription failed" if status == "failed" else ""}
+             "saved": start.isoformat(), "status": status, "text": text, "error": "transcription failed" if status == "failed" else ""}
         if sent:
             n["sent"] = {**sent, "at": start.isoformat()}
         if deliver:
