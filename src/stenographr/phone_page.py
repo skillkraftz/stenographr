@@ -193,7 +193,7 @@ async function start(){
       if (!e.data || !e.data.size) return;
       chunks.push(e.data);
       const k = mine + ':' + String(nchunk++).padStart(6, '0');
-      idb('readwrite', s => s.put({k, rid: mine, type: mime, t0, at: Date.now(), blob: e.data}), 'chunks');
+      idb('readwrite', s => s.put({k, rid: mine, type: mime, t0, at: Date.now(), title: titleEl.value.trim(), blob: e.data}), 'chunks');
     };
     me.onstop = end;
     me.onerror = e => {                                 // stop cleanly, keep what was recorded, say so
@@ -269,7 +269,7 @@ function render(force){
     const [label, cls] = LABEL[n.state] || [n.state, ''];
     const rej = n.state === 'rejected';
     if (n.state === 'recovered'){
-      rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="chip amber">Interrupted recording</span></div><div class="hint">This recording was cut off (the page was closed or reloaded). Upload what was saved?</div><div class="acts"><button type="button" class="fix" data-act="drop" data-id="${esc(n.id)}">Discard</button><button type="button" class="fix go" data-act="upload" data-id="${esc(n.id)}">Upload</button></div></div>`);
+      rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="chip amber">Interrupted recording</span>${n.title ? '<b class="ttl">' + esc(n.title) + '</b>' : ''}</div><div class="hint">This recording was cut off (the page was closed or reloaded). Upload what was saved?</div><div class="acts"><button type="button" class="fix" data-act="drop" data-id="${esc(n.id)}">Discard</button><button type="button" class="fix go" data-act="upload" data-id="${esc(n.id)}">Upload</button></div></div>`);
       continue;
     }
     rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="chip ${cls}">${label}</span>
@@ -393,7 +393,7 @@ async function recover(){
     cs.sort((a, b) => a.k < b.k ? -1 : 1);
     const type = cs[0].type || 'audio/webm';
     const id = newId();
-    pending.set(id, {id, rid: r, blob: new Blob(cs.map(c => c.blob), {type}), type, title: '', seconds: Math.max(1, (cs[cs.length-1].at - cs[0].t0) / 1000), state: 'recovered'});
+    pending.set(id, {id, rid: r, blob: new Blob(cs.map(c => c.blob), {type}), type, title: ([...cs].reverse().find(c => c.title) || {}).title || '', seconds: Math.max(1, (cs[cs.length-1].at - cs[0].t0) / 1000), state: 'recovered'});
   }
   render();
 }
@@ -413,7 +413,7 @@ function demoState(){
     [['waiting', 12], ['uploading', 31], ['retrying', 95], ['rejected', 4000]].forEach(([state, s], i) =>
       pending.set('p' + i, {id: 'p' + i, seconds: s, state, title: i % 2 ? '' : 'Voice memo ' + (i + 1), err: 'too large (max 200 MB)'}));
   }
-  if (STATE === 'recovered') pending.set('rv', {id: 'rv', rid: 'x', seconds: 154, state: 'recovered', title: ''});
+  if (STATE === 'recovered') pending.set('rv', {id: 'rv', rid: 'x', seconds: 154, state: 'recovered', title: 'Garden plan'});
   if (STATE === 'banner-stopped') showBanner('Recording stopped (UnknownError)', ' What was recorded so far is saved and uploading.');
   if (STATE === 'sending' && top) sendUi.set(top.id, {busy: true});
   if (STATE === 'send-error' && top) sendUi.set(top.id, {err: true, msg: 'dashbeam not reachable'});

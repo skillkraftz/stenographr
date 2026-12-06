@@ -91,5 +91,51 @@ asyncio.run(main())
 check "UI, stale id: status shows the Claude pane is gone, Append opens the picker" 'grep -q "^STATUS: .*the Claude pane is gone" "$W/ui.out" && grep -q "^PICKER: PickSession" "$W/ui.out"'
 unset HB_CLAUDE_PANE
 
+echo "== audit: the log is drawn again after a resize; a recording that died says so"
+dfresh; mkdir -p "$W/gate"
+runui2 '
+async def main():
+    app = LiveApp(cfg, log, "cpu", popup=True)
+    async with app.run_test(size=(100, 20)) as pilot:
+        await until(pilot, lambda: logtext(app) == ["one"]); go(2); go(3); await until(pilot, lambda: len(logtext(app)) == 3)
+        await click(pilot, "#stop"); await until(pilot, lambda: app.phase == "review")
+        app.write_log("word " * 40)
+        await pilot.pause(0.2)
+        await pilot.resize_terminal(40, 20); await pilot.pause(0.5)
+        w = app.query_one("RichLog").size.width
+        print("RESIZE:", max(len(t) for t in logtext(app)) <= w, "word word" in " ".join(logtext(app)), w)
+        await pilot.press("q"); await pilot.pause(0.2)
+asyncio.run(main())
+' > "$W/ui.out" 2>&1
+check "UI: after the terminal gets narrower the text in the log is wrapped again (nothing cut off at the old width)" 'grep -q "^RESIZE: True True" "$W/ui.out"'
+dfresh; mkdir -p "$W/gate"; export FAKE_PW_DIE=1 FAKE_PW_CHUNKS=1
+runui2 '
+async def main():
+    app = LiveApp(cfg, log, "cpu")
+    async with app.run_test(size=(100, 20)) as pilot:
+        await until(pilot, lambda: app.phase == "ready")
+        await pilot.press("r"); await until(pilot, lambda: app.phase == "review", 15); await pilot.pause(0.2)
+        print("DIED-STATUS:", app.screen.query_one("#status").content)
+        await pilot.press("y"); await until(pilot, lambda: app.phase == "ready"); await pilot.pause(0.2)
+        print("DIED-LAST:", app.screen.query_one("#last").content, "phase", app.phase)
+asyncio.run(main())
+' > "$W/ui.out" 2>&1
+check "UI: the mic dies mid-take: the text is still offered, Copy copies it and goes back to ready (no dead error screen), the last line says it stopped early" 'grep -q "^DIED-LAST: Last: copied (the recording had stopped early, see steno.log) .* phase ready" "$W/ui.out" && [[ $(cat "$W/clip") == "Clean 5 seconds. " ]] && grep -q "recorder exited" "$DAILY"'
+unset FAKE_PW_DIE FAKE_PW_CHUNKS
+dfresh; mkdir -p "$W/gate"; export FAKE_PW_DIE=1 FAKE_PW_CHUNKS=0
+runui2 '
+async def main():
+    app = LiveApp(cfg, log, "cpu")
+    async with app.run_test(size=(100, 20)) as pilot:
+        await until(pilot, lambda: app.phase == "ready")
+        await pilot.press("r"); await until(pilot, lambda: app.phase == "review", 15); await pilot.pause(0.2)
+        print("NOTHING-STATUS:", app.screen.query_one("#status").content)
+        await pilot.press("r"); await until(pilot, lambda: app.phase == "ready"); await pilot.pause(0.2)
+        print("NOTHING-PHASE:", app.phase)
+asyncio.run(main())
+' > "$W/ui.out" 2>&1
+check "UI: the mic dies and nothing was heard: it says the recording failed (not 'No speech heard'); New goes back to ready" 'grep -q "^NOTHING-STATUS: Recording failed, nothing heard: FAILED: recorder exited" "$W/ui.out" && grep -q "^NOTHING-PHASE: ready" "$W/ui.out"'
+unset FAKE_PW_DIE FAKE_PW_CHUNKS
+
 
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

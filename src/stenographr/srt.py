@@ -29,8 +29,12 @@ def txt_to_srt(text: str) -> str:
 
 def write_srt(txt_path: Path) -> Path:
     """FILE.srt next to FILE.txt. An existing FILE.srt is replaced atomically (temp file in the same folder, then rename)."""
-    text = txt_to_srt(txt_path.read_text(encoding="utf-8"))
     out = txt_path.with_suffix(".srt")
+    if out.exists() and out.samefile(txt_path):         # `srt FILE.srt` would replace the file with its own (empty) conversion
+        raise OSError(f"{txt_path} is already an .srt; nothing written")
+    text = txt_to_srt(txt_path.read_text(encoding="utf-8"))
+    if not text:                                         # e.g. a "(no audio)" placeholder: an empty .srt would only look like a result
+        raise OSError(f"{txt_path} has no timed lines to turn into subtitles; nothing written")
     tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")

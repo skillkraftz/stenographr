@@ -124,5 +124,26 @@ rmdir "$M/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25"
 mkdir -p "$W/nocurl"; printf '#!/bin/sh\necho "fake curl: no network in tests" >&2; exit 6\n' > "$W/nocurl/curl"; chmod +x "$W/nocurl/curl"
 PATH=$W/nocurl:$PATH bash "$PROJECT/scripts/get-models.sh" "$M" </dev/null > "$W/gm.out" 2>&1; echo $? > "$W/rc"
 check "get-models: something missing and no terminal -> refuses to download without -y (exit 1, nothing downloaded)" '[[ $(cat "$W/rc") == 1 ]] && grep -q "missing  nemotron" "$W/gm.out" && grep -q "rerun with -y" "$W/gm.out" && [[ ! -e $M/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25 ]]'
+echo "== a broken config file is one line, not a traceback"
+printf 'archive = [' > "$W/broken.toml"; printf '[paths]\narchive = 5\n' > "$W/typed.toml"; printf '[paths]\nnope = "x"\n' > "$W/unknown.toml"
+for c in broken typed unknown; do
+  steno --config "$W/$c.toml" recall > "$W/o" 2> "$W/e"; echo $? > "$W/rc"
+  check "config $c: exit 2, one line naming the file, no traceback" '[[ $(cat "$W/rc") == 2 && $(grep -c . "$W/e") == 1 ]] && grep -q "stenographr: .*$c.toml" "$W/e" && ! grep -q Traceback "$W/e"'
+done
+mkconf ""
+check "recall at the prompt, Ctrl+C: no traceback, exit 130" '"$PY" - <<PY
+import builtins, io, contextlib, sys
+from stenographr import cli, recall
+def boom(*a): raise KeyboardInterrupt
+builtins.input = boom
+import tempfile, pathlib
+a = pathlib.Path(tempfile.mkdtemp()); (a / "steno-2026-01-01.txt").write_text("start: 2026-01-01 10:00:00 · type · unknown\n[10:00:01] hi\nend: 2026-01-01 10:00:02 · 2s · ok\n")
+open("$W/c2.toml", "w").write(f"[paths]\narchive = \"{a}\"\n")
+err = io.StringIO()
+with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+    rc = cli.main(["--config", "$W/c2.toml", "recall"])
+assert rc == 130 and "Traceback" not in err.getvalue(), (rc, err.getvalue())
+PY'
+
 
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]
