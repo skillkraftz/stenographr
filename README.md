@@ -91,7 +91,7 @@ It is global, so it takes Ctrl+` from apps that use it.
 
 ## Dictate from your phone
 
-(`stenographr phone --demo` shows the page with made-up notes and touches nothing real; pictures of every state: `docs/img/surfaces/`.)
+(`stenographr phone --demo` shows the page with made-up notes and touches nothing real; `hyperbeam shots stenographr --demo` pictures every state.)
 
 | The list | Recording | A failed note |
 |---|---|---|
