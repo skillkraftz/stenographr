@@ -16,6 +16,7 @@ SURFACES = [  # name, path, color scheme
     ("list", "/", "light"), ("list-dark", "/", "dark"), ("empty", "/?state=empty", "light"), ("recording", "/?state=recording", "light"),
     ("mic-error", "/?state=mic-error", "light"), ("uploads-pending", "/?state=pending", "light"), ("sending", "/?state=sending", "light"),
     ("send-error", "/?state=send-error", "light"), ("send-again", "/?state=send-armed", "light"), ("copied", "/?state=copied", "light"),
+    ("yesterday", "/?day=yesterday", "light"),
 ]
 SIZES = [("390", 390, 844, 2), ("1280", 1280, 800, 1)]
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "docs/img/surfaces"); out.mkdir(parents=True, exist_ok=True)
@@ -63,4 +64,4 @@ def sheet(size, cols, maxh):
         for t in r: sh.paste(t, (x, y)); x += t.width + gap
         y += max(t.height for t in r) + gap
     sh.save(out / f"sheet-{size}.png")
-sheet("390", 5, 560); sheet("1280", 2, 330)
+sheet("390", 6, 560); sheet("1280", 2, 330)
