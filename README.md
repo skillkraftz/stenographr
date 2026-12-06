@@ -93,6 +93,12 @@ It is global, so it takes Ctrl+` from apps that use it.
 
 (`stenographr phone --demo` shows the page with made-up notes and touches nothing real; pictures of every state: `docs/img/surfaces/`.)
 
+| The list | Recording | A failed note |
+|---|---|---|
+| <img src="https://raw.githubusercontent.com/skillkraftz/stenographr/288e269c0fdfce0d2370ff37f944f839586f0146/docs/img/phone-list.png" width="240"> | <img src="https://raw.githubusercontent.com/skillkraftz/stenographr/288e269c0fdfce0d2370ff37f944f839586f0146/docs/img/phone-recording.png" width="240"> | <img src="https://raw.githubusercontent.com/skillkraftz/stenographr/288e269c0fdfce0d2370ff37f944f839586f0146/docs/img/phone-failed.png" width="240"> |
+
+(Made-up notes from `stenographr phone --demo`.)
+
 `stenographr phone` is a small web page for dictating on the phone: the note lands in the day's file and its audio in `audio/`, like laptop
 dictation (mode `phone`). It listens on `127.0.0.1:3111` only; your phone reaches it over Tailscale, which provides the HTTPS that phones
 require for the microphone. Tailnet only, never Funnel.
@@ -102,18 +108,19 @@ require for the microphone. Tailnet only, never Funnel.
    (`https://<this machine>.<your tailnet>.ts.net/`). `stenographr phone --tailscale off` undoes it.
 3. Start the server: `stenographr phone` in a terminal, or, to have it always running, `stenographr phone --install`
    (a systemd user service; `stenographr phone --remove` removes it).
-4. On the phone (Tailscale on) open the URL, allow the microphone, tap **Record** / **Stop**; the optional title field becomes the note's
+4. On the phone (Tailscale on) open the URL, allow the microphone, tap the red **Record** button (it turns into a dark **Stop**, with a red timer and a "Keep this screen open" banner) and **Stop**; the optional title field becomes the note's
    `where` in the daily file. Add it to the home screen (browser menu: *Add to Home Screen*) to use it like an app.
 
 The upload returns at once; the text appears in the page's list when the transcription is done (CPU, same engine as `notes`). The page keeps
 the recording, retrying, until the server has saved it, even across a page reload. The original recording is kept as sent
-(`audio/<start>-phone.webm` from Android, `.m4a` from iPhone). If the transcription fails the audio stays and the daily block says `FAILED`.
-Each note's **Copy** button (under its text, newest first) puts the text on the phone's clipboard to paste into other apps; the text can also be
-selected by long-press. Under it, **Send to manager** (the title goes in front of the text) posts the
-note to dashbeam's memo inbox (`http://127.0.0.1:3140`, set `dashbeam_url` under `[phone]` to change it); the button then shows "Sent ✓ (to the manager)", and
-pressing it again asks before sending twice. If dashbeam is not running it says "dashbeam not reachable" and nothing is marked sent. An upload that carries the header `X-Deliver: manager` or `X-Deliver: task:<id>` (dashbeam's record widget sends it) is delivered
+(`audio/<start>-phone.webm` from Android, `.m4a` from iPhone). If the transcription fails the audio stays, the daily block says `FAILED` and the note shows a red "Transcription failed" chip with a **Transcribe again** button; it runs the transcription again and replaces the FAILED block (one block per note, never two).
+A blocked microphone or a failed action shows a banner with what to do (for the microphone: Settings → Site → Microphone → Allow). A **Yesterday** link above the list shows yesterday's notes. The footer shows the version.
+Each note (newest first) has two buttons side by side under its text: the outlined **Copy** puts the text on the phone's clipboard to paste into other apps (the text can also be
+selected by long-press), and the purple **Send to manager** (the title goes in front of the text) posts the
+note to dashbeam's memo inbox (`http://127.0.0.1:3140`, set `dashbeam_url` under `[phone]` to change it); the button then turns green and shows "Sent ✓ (to the manager)", and
+pressing it again asks ("Already sent. Tap to send again") before sending twice. If dashbeam is not running the button turns red, "Manager is offline. Tap to retry", and nothing is marked sent. An upload that carries the header `X-Deliver: manager` or `X-Deliver: task:<id>` (dashbeam's record widget sends it) is delivered
 automatically when its text is ready: to the memo inbox, or as a comment on that planbeam ticket (`/api/tasks/<id>/comment`). If dashbeam
-is down it is tried again (3 tries over ~10 min), then the page shows "not delivered" and the Send button is there. `GET /api/notes` lists
+is down it is tried again (3 tries over ~10 min), then the page shows a red "Not delivered" chip and the Send button ("Send to manager (not delivered yet)") is there. `GET /api/notes` lists
 today's notes with `deliver` and `delivery` (`none|pending|retrying|sent|not_delivered`). Every finished note is also a plain text file with its time, title, duration and audio path:
 `<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title].txt` (default `/data/transcripts/phone/...`). Notes that already exist get their file when the
 server starts, or with `stenographr phone --backfill`; an existing file is never overwritten.
