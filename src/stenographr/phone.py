@@ -167,8 +167,9 @@ class Store:
             self.log.info(NAME, f"backfill: {made} text file(s) written")
         return made
 
-    def today(self) -> list[dict]:
-        day = f"{dt.date.today():%Y-%m-%d}"
+    def today(self, offset: int = 0) -> list[dict]:
+        """The notes of today (offset 0) or of a day before (offset 1 = yesterday)."""
+        day = f"{dt.date.today() - dt.timedelta(days=offset):%Y-%m-%d}"
         with self.lock:
             rows = [dict(n) for n in self.notes.values() if n["start"].startswith(day)]
         rows.sort(key=lambda n: n["start"])
@@ -302,6 +303,23 @@ class Store:
             if self.q.empty():
                 engines = None                           # burst over: free the model
 
+    def retry(self, nid: str) -> tuple[int, dict]:
+        """Transcribe a failed note again (its audio is kept): back in the queue. (http status, json answer)."""
+        with self.lock:
+            n = self.notes.get(nid)
+            if n is None:
+                return 404, {"error": "unknown note"}
+            if n["status"] != "failed":
+                return 409, {"error": "only a failed note can be transcribed again"}
+            n.update(status="queued", error="", retry=True)
+            try:
+                self._save(n)
+            except OSError as e:
+                self.log.error(nid, f"could not save the note state: {type(e).__name__}: {e}")
+        self.q.put(nid)
+        self.log.info(nid, "transcribe again (asked on the page)")
+        return 200, {"id": nid, "status": "queued"}
+
     def _fail(self, nid: str, why: str) -> None:
         n = self.notes[nid]
         start = dt.datetime.fromisoformat(n["start"])
@@ -336,8 +354,10 @@ class Store:
         n = self.notes[nid]
         self.update(nid, status="working")
         start = dt.datetime.fromisoformat(n["start"])
-        if self._already_written(start, n):
+        if not n.get("retry") and self._already_written(start, n):
             return
+        if n.get("retry"):
+            self.update(nid, retry=False)
         audio = clipmod.extract_audio(self.cfg.archive / n["audio"])
         engines.decide(self.requested, NAME)
         segs, _ = transcribe_audio(self.cfg, self.log, engines, nid, audio, self.requested, method="transcribe_long")
@@ -396,14 +416,16 @@ def make_handler(store: Store, max_bytes: int, version: str):
                 return
             path = urllib.parse.urlsplit(self.path).path
             if path == "/":
-                html = phone_page.HTML.replace("/*NOTES*/[]", json.dumps(store.today()).replace("<", "\\u003c"))   # first paint has the list
+                off = 1 if "day=yesterday" in urllib.parse.urlsplit(self.path).query else 0
+                html = (phone_page.HTML.replace("/*NOTES*/[]", json.dumps(store.today(off)).replace("<", "\\u003c"))   # first paint has the list
+                        .replace("/*OFFSET*/0", str(off)).replace('/*VERSION*/""', json.dumps(version).replace("<", "\\u003c")))
                 self._send(200, html.encode(), "text/html; charset=utf-8")
             elif path == "/manifest.webmanifest":
                 self._send(200, phone_page.MANIFEST.encode(), "application/manifest+json")
             elif path in phone_page.ICONS:
                 self._send(200, phone_page.icon(phone_page.ICONS[path]), "image/png")
             elif path == "/api/notes":
-                self._json(200, store.today())
+                self._json(200, store.today(1 if "day=yesterday" in urllib.parse.urlsplit(self.path).query else 0))
             elif path == "/version":
                 self._send(200, version.encode(), "text/plain")
             else:
@@ -426,6 +448,9 @@ def make_handler(store: Store, max_bytes: int, version: str):
             m = re.fullmatch(r"/api/notes/([A-Za-z0-9-]{8,64})/send", path)
             if m:
                 return self._send_note(m.group(1))
+            m = re.fullmatch(r"/api/notes/([A-Za-z0-9-]{8,64})/retry", path)
+            if m:
+                return self._json(*store.retry(m.group(1)))
             if path != "/api/notes":
                 return self._json(404, {"error": "not found"}, close=True)
             nid = self.headers.get("X-Note-Id", "")

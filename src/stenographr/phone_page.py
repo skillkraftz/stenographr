@@ -58,8 +58,8 @@ HTML = r"""<!doctype html>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Steno">
 <style>
-:root{--bg:#f4f5f7;--fg:#14171c;--card:#fff;--mut:#6b7280;--line:#dfe2e7;--red:#d93636;--ok:#1d8a4b}
-@media(prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#eceef1;--card:#1e2229;--mut:#9aa1ad;--line:#2d333c;--red:#e23d3d;--ok:#4cc27f}}
+:root{--bg:#f4f5f7;--fg:#14171c;--card:#fff;--mut:#4b5563;--line:#dfe2e7;--red:#d93636;--ok:#1d8a4b;--purple:#b48cff;--onpurple:#1b1030;--amber:#f2a93b;--onamber:#2b1a00;--stop:#14171c;--chip:#e8eaee}
+@media(prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#eceef1;--card:#1e2229;--mut:#b4bac4;--line:#3a414c;--red:#e23d3d;--ok:#4cc27f;--stop:#000;--chip:#2d333c}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;
  padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
@@ -67,31 +67,55 @@ main{max-width:34rem;margin:0 auto}
 .rec{display:flex;flex-direction:column;align-items:center;gap:.6rem;padding:1rem 0 .5rem}
 #btn{width:9.5rem;height:9.5rem;border-radius:50%;border:0;background:var(--red);color:#fff;font-size:1.1rem;font-weight:600;
  box-shadow:0 4px 18px #0004;touch-action:manipulation}
-#btn.on{border-radius:1.6rem;animation:pulse 1.4s infinite}
-@keyframes pulse{50%{opacity:.75}}
+#btn.on{border-radius:1.6rem;background:var(--stop);border:2px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem}
+#btn.on::before{content:"";width:1.1rem;height:1.1rem;border-radius:50%;background:var(--red);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
 #time{font-size:2.2rem;font-variant-numeric:tabular-nums}
-#msg{min-height:1.3em;color:var(--mut);font-size:.9rem;text-align:center}
+#time.on{font-size:3rem;font-weight:700;color:var(--red)}
+#msg{min-height:1.3em;color:var(--mut);font-size:.95rem;text-align:center}
 #msg.err{color:var(--red)}
+.banner{width:100%;border:2px solid var(--red);border-radius:.7rem;padding:.7rem .9rem;background:var(--card);font-size:1rem}
+.banner b{display:block;color:var(--red);font-size:1.05rem;margin-bottom:.15rem}
+.banner.rec-on{border-color:var(--line);text-align:center}
+.banner.rec-on b{display:inline;color:var(--red)}
 input{width:100%;padding:.7rem .8rem;border-radius:.6rem;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit}
-h2{font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:1.4rem 0 .4rem}
+.hd{display:flex;justify-content:space-between;align-items:baseline;margin:1.4rem 0 .4rem}
+h2{font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0}
+.hd a{color:var(--mut);font-size:.95rem;padding:.3rem 0 .3rem .6rem}
 .note{background:var(--card);border:1px solid var(--line);border-radius:.7rem;padding:.6rem .8rem;margin-bottom:.5rem;min-width:0}
-.meta{display:flex;gap:.5rem;flex-wrap:wrap;font-size:.8rem;color:var(--mut)}
-.st-done{color:var(--ok)}.st-failed{color:var(--red)}
-.text{margin-top:.3rem;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
-.copy,.send{display:block;width:100%;margin-top:.6rem;padding:.85rem;border-radius:.6rem;border:0;background:var(--fg);color:var(--bg);font:inherit;font-size:1.1rem;font-weight:600;touch-action:manipulation}
-.copy.did{background:var(--ok);color:#fff}
-.send{background:var(--red);color:#fff}
-.send.sent{background:var(--ok)}
-.send.err{background:#8a2a2a}
+.empty{color:var(--mut);font-size:1rem;text-align:center;padding:1.2rem .8rem}
+.meta{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;font-size:.92rem;color:var(--mut)}
+.ttl{color:var(--fg);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;min-width:0;max-width:100%}
+.chip{display:inline-block;padding:.05rem .55rem;border-radius:1rem;background:var(--chip);color:var(--fg);font-size:.85rem;font-weight:600}
+.chip.red{background:var(--red);color:#fff}
+.chip.amber{background:var(--amber);color:var(--onamber)}
+.chip.blue{background:#2f6fd6;color:#fff}
+.chip.ok{background:var(--ok);color:#fff}
+.text{margin-top:.3rem;overflow-wrap:break-word;white-space:pre-wrap;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+.acts{display:flex;gap:.5rem;margin-top:.6rem;align-items:stretch}
+.acts button,.fix{min-height:44px;padding:.5rem .9rem;border-radius:.6rem;font:inherit;font-size:1rem;font-weight:600;touch-action:manipulation;line-height:1.2}
+.copy{flex:0 0 auto;min-width:5.5rem;background:transparent;color:var(--fg);border:1.5px solid var(--mut)}
+.copy.did{background:var(--ok);border-color:var(--ok);color:#fff}
+.send{flex:1 1 0;max-width:18rem;border:0;background:var(--purple);color:var(--onpurple)}
+.send.sent{background:var(--ok);color:#fff}
+.send.again{background:var(--amber);color:var(--onamber)}
+.send.err,.send.undel{background:var(--red);color:#fff}
+.send:disabled{opacity:.6}
+.fix{border:1.5px solid var(--mut);background:transparent;color:var(--fg)}
+.fix.go{border:0;background:var(--fg);color:var(--bg)}
+.hint{font-size:.9rem;color:var(--mut);margin-top:.4rem}
+footer{margin:1.6rem 0 .4rem;text-align:center;font-size:.85rem;color:var(--mut)}
 </style></head><body><main>
 <section class="rec">
   <button id="btn" type="button">Record</button>
   <div id="time">0:00</div>
+  <div id="banner" class="banner" hidden></div>
   <div id="msg"></div>
-  <input id="title" type="text" placeholder="Title or tag (optional)" autocomplete="off" enterkeyhint="done">
+  <input id="title" type="text" placeholder="Title (optional)" autocomplete="off" enterkeyhint="done">
 </section>
-<h2>Today</h2>
+<div class="hd"><h2 id="day">Today</h2><a id="daylink" href="/?day=yesterday">Yesterday</a></div>
 <div id="list"></div>
+<footer id="ver"></footer>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -99,6 +123,12 @@ const btn = $('btn'), timeEl = $('time'), msg = $('msg'), titleEl = $('title'), 
 let rec = null, chunks = [], t0 = 0, tick = null, wake = null;
 const pending = new Map();       // id -> {id, blob, type, title, seconds, state}; kept until the server says "saved"
 let server = /*NOTES*/[];
+const OFFSET = /*OFFSET*/0, VERSION = /*VERSION*/"";   // OFFSET 1 = the page shows yesterday
+$('ver').textContent = VERSION && VERSION !== 'unknown' ? 'Steno ' + VERSION : 'Steno';
+if (OFFSET){ $('day').textContent = 'Yesterday'; $('daylink').textContent = 'Today'; $('daylink').href = '/'; }
+const banner = $('banner');
+function showBanner(title, text, cls){ banner.className = 'banner ' + (cls || ''); banner.innerHTML = '<b>' + title + '</b>' + text; banner.hidden = false; }
+function hideBanner(){ banner.hidden = true; }
 
 function say(text, err){ msg.textContent = text || ''; msg.className = err ? 'err' : ''; }
 const fmt = s => Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0');
@@ -132,11 +162,11 @@ function pickType(){
   return want.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
 }
 async function start(){
-  if (!navigator.mediaDevices || !window.MediaRecorder){ say('This browser cannot record. Open the page over https.', true); return; }
+  if (!navigator.mediaDevices || !window.MediaRecorder){ showBanner('This browser cannot record', 'Open this page over https (the Tailscale address), in Chrome or Safari.'); return; }
   let stream;
   btn.disabled = true;                                  // a second tap during the permission prompt must not start a second recorder
   try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
-  catch (e) { say('No microphone: allow it for this page and try again.', true); return; }
+  catch (e) { showBanner('Microphone is blocked', 'Settings → Site → Microphone → Allow. Then tap Record again.'); return; }
   finally { btn.disabled = false; }
   const type = pickType();
   rec = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
@@ -145,7 +175,7 @@ async function start(){
   rec.onstop = () => finish(stream, rec.mimeType || type || 'audio/webm');
   rec.start(1000);
   t0 = Date.now();
-  btn.textContent = 'Stop'; btn.classList.add('on'); say('Recording…');
+  hideBanner(); btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); showBanner('● Recording', ' Keep this screen open. Tap Stop when done.', 'rec-on'); say('');
   tick = setInterval(() => timeEl.textContent = fmt((Date.now() - t0)/1000), 250);
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; }
 }
@@ -154,7 +184,7 @@ async function finish(stream, type){
   stream.getTracks().forEach(t => t.stop());
   clearInterval(tick); try { wake && wake.release(); } catch (e) {}
   const seconds = (Date.now() - t0)/1000;
-  btn.textContent = 'Record'; btn.classList.remove('on'); timeEl.textContent = '0:00';
+  btn.textContent = 'Record'; btn.classList.remove('on'); timeEl.classList.remove('on'); hideBanner(); timeEl.textContent = '0:00';
   rec = null;
   if (!chunks.length){ say('Nothing was recorded.', true); return; }
   const n = {id: newId(), blob: new Blob(chunks, {type: type.split(';')[0]}), type: type.split(';')[0],
@@ -193,23 +223,25 @@ async function upload(n, delay){
 
 // ---- the list
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-const LABEL = {waiting: 'waiting to upload', uploading: 'uploading…', retrying: 'no connection, retrying…'};
+const LABEL = {waiting: ['Waiting', ''], uploading: ['Uploading…', 'blue'], retrying: ['No connection, retrying…', 'amber'], rejected: ['Rejected', 'red']};
 function render(){
   const rows = [];
   for (const n of pending.values()){
-    const label = n.state === 'rejected' ? 'not uploaded: ' + esc(n.err) : LABEL[n.state] || n.state;
-    rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="${n.state==='rejected'?'st-failed':''}">${label}</span>
-      ${n.title ? '<b>' + esc(n.title) + '</b>' : ''}</div></div>`);
+    if (OFFSET) break;
+    const [label, cls] = LABEL[n.state] || [n.state, ''];
+    const rej = n.state === 'rejected';
+    rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="chip ${cls}">${label}</span>
+      ${n.title ? '<b class="ttl">' + esc(n.title) + '</b>' : ''}</div>${rej ? '<div class="hint">Not uploaded: ' + esc(n.err) + '</div><div class="acts"><button type="button" class="fix" data-act="discard" data-id="' + esc(n.id) + '">Discard</button><button type="button" class="fix go" data-act="again" data-id="' + esc(n.id) + '">Try again</button></div>' : ''}</div>`);
   }
   for (const n of server.slice().reverse()){
-    const st = n.status === 'done' ? '' : n.status === 'failed' ? 'transcription failed (audio is kept)' : n.status === 'working' ? 'transcribing…' : 'in the queue';
+    const st = n.status === 'done' ? '' : n.status === 'failed' ? 'Transcription failed' : n.status === 'working' ? 'Transcribing…' : 'In the queue';
     const did = copied.get(n.id) > Date.now();
-    const dl = n.delivery === 'not_delivered' ? '<span class="st-failed">not delivered</span>' : n.delivery === 'retrying' ? '<span>delivery will be retried</span>'
-             : n.delivery === 'pending' && n.status === 'done' ? '<span>delivering…</span>' : '';
-    rows.push(`<div class="note"><div class="meta"><span>${esc(n.time)}</span>${n.title && n.title !== 'unknown' ? '<b>' + esc(n.title) + '</b>' : ''}
-      ${st ? '<span class="st-' + n.status + '">' + st + '</span>' : ''}${dl}</div>${n.text ? '<div class="text" id="t-' + esc(n.id) + '">' + esc(n.text) + '</div><button type="button" class="copy' + (did ? ' did' : '') + '" data-id="' + esc(n.id) + '">' + (did ? 'Copied' : 'Copy') + '</button>' + sendRow(n) : ''}</div>`);
+    const dl = n.delivery === 'not_delivered' ? '<span class="chip red">Not delivered</span>' : n.delivery === 'retrying' ? '<span class="chip amber">Delivery will be retried</span>'
+             : n.delivery === 'pending' && n.status === 'done' ? '<span class="chip">Delivering…</span>' : '';
+    rows.push(`<div class="note"><div class="meta"><span>${esc(n.time)}</span>${n.title && n.title !== 'unknown' ? '<b class="ttl">' + esc(n.title) + '</b>' : ''}
+      ${st ? '<span class="chip ' + (n.status === 'failed' ? 'red' : '') + '">' + st + '</span>' : ''}${dl}</div>${n.status === 'failed' ? failedRow(n) : ''}${n.text ? '<div class="text" id="t-' + esc(n.id) + '">' + esc(n.text) + '</div><div class="acts"><button type="button" class="copy' + (did ? ' did' : '') + '" data-id="' + esc(n.id) + '">' + (did ? 'Copied' : 'Copy') + '</button>' + sendRow(n, n.delivery === 'not_delivered') + '</div>' : ''}</div>`);
   }
-  const html = rows.join('') || '<div class="note meta">No phone notes yet today.</div>';
+  const html = rows.join('') || '<div class="note empty">' + (OFFSET ? 'Nothing yesterday.' : 'Nothing yet. Tap Record and talk.') + '</div>';
   if (html === lastHtml) return;
   const sel = window.getSelection();                    // do not rebuild the list under a text selection the user is making
   if (sel && !sel.isCollapsed && listEl.contains(sel.anchorNode)) return;
@@ -217,11 +249,32 @@ function render(){
 }
 const sendUi = new Map();                               // note id -> {armed: until, msg, err, busy}
 function sentTo(s){ const m = /^task:(\d+)$/.exec(s.to || ''); return m ? 'comment on #' + m[1] : 'to the manager'; }
-function sendRow(n){
+function failedRow(n){
+  const u = sendUi.get('r' + n.id) || {};
+  return '<div class="hint">' + (u.msg ? esc(u.msg) : 'The audio is kept on the computer (audio folder of the archive).') + '</div><div class="acts"><button type="button" class="fix go" data-act="retry" data-id="' + esc(n.id) + '"' + (u.busy ? ' disabled' : '') + '>' + (u.busy ? 'Asking…' : 'Transcribe again') + '</button></div>';
+}
+async function retryNote(id){
+  const u = sendUi.get('r' + id) || {}; sendUi.set('r' + id, u);
+  if (u.busy) return;
+  u.busy = true; u.msg = ''; render();
+  try {
+    const r = await fetch('/api/notes/' + encodeURIComponent(id) + '/retry', {method: 'POST'});
+    if (r.ok){ const n = server.find(x => x.id === id); if (n) n.status = 'queued'; u.msg = ''; poll(); }
+    else { const j = await r.json().catch(() => ({})); u.msg = 'Could not start: ' + (j.error || 'error ' + r.status); }
+  } catch (e) { u.msg = 'Server not reachable. Try again.'; }
+  u.busy = false; render();
+}
+function sendRow(n, undelivered){
   const u = sendUi.get(n.id) || {}, id = esc(n.id);
   const armed = u.armed > Date.now();
-  const label = u.busy ? 'Sending…' : u.msg ? u.msg : armed ? 'Tap again to send again' : n.sent ? 'Sent ✓ (' + sentTo(n.sent) + ')' : 'Send to manager';
-  return '<button type="button" class="send' + (n.sent && !u.err && !u.msg ? ' sent' : '') + (u.err ? ' err' : '') + '" data-id="' + id + '"' + (u.busy ? ' disabled' : '') + '>' + label + '</button>';
+  let label = 'Send to manager', cls = '';
+  if (u.busy){ label = 'Sending…'; }
+  else if (u.err){ label = u.msg === 'dashbeam not reachable' ? 'Manager is offline. Tap to retry' : esc(u.msg) + '. Tap to retry'; cls = ' err'; }
+  else if (u.msg){ label = esc(u.msg); }
+  else if (armed){ label = 'Already sent. Tap to send again'; cls = ' again'; }
+  else if (n.sent){ label = 'Sent ✓ (' + sentTo(n.sent) + ')'; cls = ' sent'; }
+  else if (undelivered){ label = 'Send to manager (not delivered yet)'; cls = ' undel'; }
+  return '<button type="button" class="send' + cls + '" data-id="' + id + '"' + (u.busy ? ' disabled' : '') + '>' + label + '</button>';
 }
 async function sendNote(id){
   const n = server.find(x => x.id === id); if (!n) return;
@@ -237,7 +290,7 @@ async function sendNote(id){
     else { u.err = true; u.msg = j.error || ('error ' + r.status); }
   } catch (e) { u.err = true; u.msg = 'server not reachable'; }
   u.busy = false; render();
-  if (u.msg) setTimeout(() => { u.msg = ''; u.err = false; render(); }, 4000);
+  if (u.msg && !u.err) setTimeout(() => { u.msg = ''; render(); }, 4000);          // an error stays until the next tap
 }
 let lastHtml = null;
 const copied = new Map();                               // note id -> until when its button says "Copied"
@@ -258,13 +311,18 @@ async function copyNote(id){
 }
 listEl.addEventListener('click', e => {
   let b = e.target.closest('.copy'); if (b) return copyNote(b.dataset.id);
-  b = e.target.closest('.send'); if (b) sendNote(b.dataset.id);
+  b = e.target.closest('.send'); if (b) return sendNote(b.dataset.id);
+  b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.dataset.id, act = b.dataset.act;
+  if (act === 'retry') retryNote(id);
+  else if (act === 'discard'){ pending.delete(id); idb('readwrite', s => s.delete(id)); render(); }
+  else if (act === 'again'){ const n = pending.get(id); if (n){ n.state = 'waiting'; n.err = ''; upload(n); } }
 });
 let polling = null;
 async function poll(){
   if (STATE) return;
   clearTimeout(polling);
-  try { const r = await fetch('/api/notes'); if (r.ok) server = await r.json(); } catch (e) {}
+  try { const r = await fetch('/api/notes' + (OFFSET ? '?day=yesterday' : '')); if (r.ok) server = await r.json(); } catch (e) {}
   render();
   const busy = server.some(n => n.status === 'queued' || n.status === 'working') || pending.size;
   polling = setTimeout(poll, busy ? 2500 : 15000);
@@ -281,8 +339,8 @@ const STATE = new URLSearchParams(location.search).get('state') || '';
 function demoState(){
   const top = server.slice().reverse().find(n => n.text);       // the newest note with text: the one at the top of the list
   if (STATE === 'empty') server = [];
-  if (STATE === 'recording'){ btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.textContent = '0:42'; say('Recording…'); }
-  if (STATE === 'mic-error'){ server = []; say('No microphone: allow it for this page and try again.', true); }
+  if (STATE === 'recording'){ btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); timeEl.textContent = '0:42'; showBanner('● Recording', ' Keep this screen open. Tap Stop when done.', 'rec-on'); }
+  if (STATE === 'mic-error'){ server = []; showBanner('Microphone is blocked', 'Settings → Site → Microphone → Allow. Then tap Record again.'); }
   if (STATE === 'pending'){
     [['waiting', 12], ['uploading', 31], ['retrying', 95], ['rejected', 4000]].forEach(([state, s], i) =>
       pending.set('p' + i, {id: 'p' + i, seconds: s, state, title: i % 2 ? '' : 'Voice memo ' + (i + 1), err: 'too large (max 200 MB)'}));
