@@ -312,6 +312,9 @@ class Store:
             if n["status"] != "failed":
                 return 409, {"error": "only a failed note can be transcribed again"}
             n.update(status="queued", error="", retry=True)
+            d = n.get("delivery") or {}
+            if n.get("deliver") and d.get("state") == "not_delivered" and d.get("why") == "no text to deliver":
+                n["delivery"] = {"state": "pending", "tries": 0}      # it failed before there was anything to deliver: deliver the new text
             try:
                 self._save(n)
             except OSError as e:

@@ -169,11 +169,17 @@ async function start(){
   catch (e) { showBanner('Microphone is blocked', 'Settings → Site → Microphone → Allow. Then tap Record again.'); return; }
   finally { btn.disabled = false; }
   const type = pickType();
-  rec = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
-  chunks = [];
-  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-  rec.onstop = () => finish(stream, rec.mimeType || type || 'audio/webm');
-  rec.start(1000);
+  try {
+    rec = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
+    chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => finish(stream, rec.mimeType || type || 'audio/webm');
+    rec.start(1000);
+  } catch (e) {                                         // the browser refused: do not leave the microphone open with nothing to show
+    stream.getTracks().forEach(t => t.stop()); rec = null;
+    showBanner('Recording could not start', 'This browser refused to record. Reload the page and tap Record again.');
+    return;
+  }
   t0 = Date.now();
   hideBanner(); btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); showBanner('● Recording', ' Keep this screen open. Tap Stop when done.', 'rec-on'); say('');
   tick = setInterval(() => timeEl.textContent = fmt((Date.now() - t0)/1000), 250);
@@ -318,13 +324,19 @@ listEl.addEventListener('click', e => {
   else if (act === 'discard'){ pending.delete(id); idb('readwrite', s => s.delete(id)); render(); }
   else if (act === 'again'){ const n = pending.get(id); if (n){ n.state = 'waiting'; n.err = ''; upload(n); } }
 });
-let polling = null;
+let polling = null, pollRun = 0, offline = false;
 async function poll(){
   if (STATE) return;
   clearTimeout(polling);
-  try { const r = await fetch('/api/notes' + (OFFSET ? '?day=yesterday' : '')); if (r.ok) server = await r.json(); } catch (e) {}
+  const mine = ++pollRun;                               // several polls can be in flight (upload done, page back, timer): only the newest one counts and re-arms the timer
+  let list = null;
+  try { const r = await fetch('/api/notes' + (OFFSET ? '?day=yesterday' : '')); if (r.ok) list = await r.json(); } catch (e) {}
+  if (mine !== pollRun) return;
+  if (list) server = list;
+  if (!list && !offline){ offline = true; say('Cannot reach the computer. The list below may be out of date.', true); }
+  else if (list && offline){ offline = false; say(''); }
   render();
-  const busy = server.some(n => n.status === 'queued' || n.status === 'working') || pending.size;
+  const busy = server.some(n => n.status === 'queued' || n.status === 'working') || [...pending.values()].some(n => n.state !== 'rejected');
   polling = setTimeout(poll, busy ? 2500 : 15000);
 }
 window.addEventListener('beforeunload', e => { if (rec) { e.preventDefault(); e.returnValue = ''; } });

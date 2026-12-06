@@ -42,7 +42,12 @@ waitfor() {    # waitfor ID STATUS: until the note has that status (max 20 s)
 fresh; start ""
 check "listens on 127.0.0.1 only" 'ss -ltn | grep -q "127.0.0.1:$PORT " && ! ss -ltn | grep -qE "(0.0.0.0|\*|\[::\]):$PORT "'
 check "GET / serves the page, manifest and icon" '[[ $(curl -s $URL/ | grep -c "MediaRecorder") -ge 1 && $(curl -s $URL/manifest.webmanifest | grep -c standalone) == 1 && $(curl -s $URL/icon-192.png | head -c 4 | tail -c 3) == PNG ]]'
-check "the page has a Copy button per note and selectable text" 'curl -s $URL/ | grep -q "class=\"copy" && curl -s $URL/ | grep -q "user-select:text"'
+if command -v node >/dev/null; then       # the page's script against stub browser objects: tests/page-test.js
+  node "$PROJECT/tests/page-test.js" "$URL" > "$W/page.out" 2>&1
+  while IFS= read -r l; do case $l in "ok   "*) ok "page script: ${l#ok   }";; *) bad "page script: ${l#FAIL }";; esac; done < "$W/page.out"
+  check "page script: the node checks ran" '[[ $(grep -c "^ok" "$W/page.out") -ge 4 ]]'
+else echo "  (no node here: the page script checks are skipped)"; fi
+check "the page has a Copy button per note and selectable text"'curl -s $URL/ | grep -q "class=\"copy" && curl -s $URL/ | grep -q "user-select:text"'
 check "Android webm: 200, audio kept as sent in audio/*-phone.webm" '[[ $(post "$W/fx/android.webm" aaaaaaaa-0001 audio/webm "Shopping list") == 200 ]] && [[ $(ls "$A/audio" | grep -cE "^[0-9-]{17}-phone\.webm$") == 1 ]] && cmp -s "$W/fx/android.webm" "$A"/audio/*-phone.webm'
 check "Android webm: transcribed, state done, text in the list" 'waitfor aaaaaaaa-0001 done && [[ $(field aaaaaaaa-0001 text) == "Phone note text." ]]'
 check "daily file: one phone block, in the format of the other sessions" '[[ $(grep -c "^start:" "$DAILY") == 1 ]] && grep -qE "^start: $DAY [0-9:]{8} · phone · Shopping list · audio/[0-9-]{17}-phone\.webm$" "$DAILY" && grep -qE "^\[[0-9:]{8}\] Phone note text\.$" "$DAILY" && tail -1 "$DAILY" | grep -qE "^end: $DAY [0-9:]{8} · 2s · ok$"'
@@ -239,11 +244,12 @@ printf '{"id": "qqqqqqqq-0003", "start": "%sT12:12:12", "title": "", "seconds": 
 rm "$W/memos.down"; start "$FDCONF"
 check "restart: a done note whose delivery was still open is delivered" 'waitdel qqqqqqqq-0003 sent && [[ $(tail -1 "$W/memos") == *"Left over text."* ]]'
 unset STENO_PHONE_RETRY_SECS
-stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
-fresh; FAKE_ENGINE_FAIL=1 start ""
+stop; fresh; : > "$W/memos"; rm -f "$W/memos.down"; FAKE_ENGINE_FAIL=1 start "$FDCONF"
 postd rrrrrrrr-0001 manager >/dev/null
 check "failed transcription with X-Deliver: delivery is not_delivered (nothing to send)" 'waitfor rrrrrrrr-0001 failed && waitdel rrrrrrrr-0001 not_delivered'
-stop
+stop; FAKE_ENGINE_FAIL= start "$FDCONF"
+check "transcribe again that works: a note that failed with X-Deliver is delivered then (it stayed not_delivered before)" '[[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/rrrrrrrr-0001/retry) == 200 ]] && waitdel rrrrrrrr-0001 sent && [[ $(wc -l < "$W/memos") == 1 && $(tail -1 "$W/memos") == *"Phone note text."* ]]'
+stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
 
 # ---- Host / Origin check, worker niceness
 stop; fresh; start ""
