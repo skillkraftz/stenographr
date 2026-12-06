@@ -55,6 +55,16 @@ def clean_title(raw: str) -> str:
     return t or "unknown"
 
 
+def saved_at(n: dict) -> str:
+    """When the note was saved (ISO). Notes saved by older versions have no `saved`: start + length is when they ended."""
+    if n.get("saved"):
+        return n["saved"]
+    try:
+        return (dt.datetime.fromisoformat(n["start"]) + dt.timedelta(seconds=float(n.get("seconds") or 0))).isoformat()
+    except (ValueError, TypeError):
+        return n["start"]
+
+
 def note_file(archive: Path, n: dict) -> Path:
     """<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title-slug].txt: the same name every time for the same note."""
     start = dt.datetime.fromisoformat(n["start"])
@@ -98,9 +108,18 @@ class Store:
         for f in sorted(self.dir.glob("*.json")):
             try:
                 n = json.loads(f.read_text())
+                n["start"] = dt.datetime.fromisoformat(n["start"]).isoformat()
                 self.notes[n["id"]] = n
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 self.log.error(NAME, f"unreadable note state {f.name}: ignored")
+                continue
+            for k, default in (("title", ""), ("seconds", 0), ("text", ""), ("error", "")):
+                if n.get(k) is None:
+                    n[k] = default
+            if n.get("status") not in ("queued", "working", "done", "failed"):
+                # no (or an unknown) status: text means it was finished; none means it has to be done (the audio is kept)
+                n["status"] = "done" if str(n["text"]).strip() else "queued"
+                self.log.error(NAME, f"note state {f.name} has no valid status: treated as {n['status']}")
         for n in sorted(self.notes.values(), key=lambda n: n["start"]):
             if n["status"] in ("queued", "working"):     # the server stopped before it finished: do it again
                 n["status"] = "queued"
@@ -126,7 +145,8 @@ class Store:
             if nid in self.notes:                        # the page retried an upload that had in fact arrived
                 tmp.unlink(missing_ok=True)
                 return self.notes[nid]
-            start = dt.datetime.now().replace(microsecond=0) - dt.timedelta(seconds=int(seconds))
+            now = dt.datetime.now().replace(microsecond=0)       # the note belongs to the day it was saved, not the day it started
+            start = now - dt.timedelta(seconds=int(seconds))
             ext = _EXT.get(ctype, "audio")
             (self.cfg.archive / "audio").mkdir(parents=True, exist_ok=True)
             while True:
@@ -138,7 +158,7 @@ class Store:
                     start += dt.timedelta(seconds=1)
             tmp.unlink()
             n = {"id": nid, "start": start.isoformat(), "title": title, "seconds": seconds,
-                 "audio": f"audio/{dest.name}", "status": "queued", "text": "", "error": ""}
+                 "audio": f"audio/{dest.name}", "status": "queued", "text": "", "error": "", "saved": now.isoformat()}
             if deliver:
                 n["deliver"], n["delivery"] = deliver, {"state": "pending", "tries": 0}
             self.notes[nid] = n
@@ -171,9 +191,9 @@ class Store:
         """The notes of today (offset 0) or of a day before (offset 1 = yesterday)."""
         day = f"{dt.date.today() - dt.timedelta(days=offset):%Y-%m-%d}"
         with self.lock:
-            rows = [dict(n) for n in self.notes.values() if n["start"].startswith(day)]
-        rows.sort(key=lambda n: n["start"])
-        return [{"id": n["id"], "time": n["start"][11:16], "title": n["title"], "status": n["status"],
+            rows = [dict(n, saved=saved_at(n)) for n in self.notes.values() if saved_at(n).startswith(day)]
+        rows.sort(key=lambda n: n["saved"])
+        return [{"id": n["id"], "time": n["saved"][11:16], "title": n["title"], "status": n["status"],
                  "text": n["text"], "error": n["error"], "sent": n.get("sent"), "deliver": n.get("deliver"),
                  "delivery": (n.get("delivery") or {}).get("state", "none")} for n in rows]
 
@@ -424,8 +444,8 @@ def make_handler(store: Store, max_bytes: int, version: str):
             path = urllib.parse.urlsplit(self.path).path
             if path == "/":
                 off = 1 if "day=yesterday" in urllib.parse.urlsplit(self.path).query else 0
-                html = (phone_page.HTML.replace("/*NOTES*/[]", json.dumps(store.today(off)).replace("<", "\\u003c"))   # first paint has the list
-                        .replace("/*OFFSET*/0", str(off)).replace('/*VERSION*/""', json.dumps(version).replace("<", "\\u003c")))
+                html = phone_page.fill(json.dumps(store.today(off)).replace("<", "\\u003c"), str(off),   # first paint has the list
+                                       json.dumps(version).replace("<", "\\u003c"))
                 self._send(200, html.encode(), "text/html; charset=utf-8")
             elif path == "/manifest.webmanifest":
                 self._send(200, phone_page.MANIFEST.encode(), "application/manifest+json")

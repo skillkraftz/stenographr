@@ -1,6 +1,7 @@
 """The phone page: one screen, plus its manifest and icons (generated here, so the package has no binary files)."""
 from __future__ import annotations
 
+import re
 import struct
 import zlib
 from functools import lru_cache
@@ -44,6 +45,16 @@ def icon(n: int) -> bytes:
 
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+_SLOTS = re.compile(r'/\*(NOTES)\*/\[\]|/\*(OFFSET)\*/0|/\*(VERSION)\*/""')
+
+
+def fill(notes: str, offset: str, version: str) -> str:
+    """The page with its three placeholders filled in ONE pass: a value that contains another placeholder's text
+    (a note titled "/*OFFSET*/0") is never filled in itself."""
+    vals = {"NOTES": notes, "OFFSET": offset, "VERSION": version}
+    return _SLOTS.sub(lambda m: vals[m.group(1) or m.group(2) or m.group(3)], HTML)
 
 
 HTML = r"""<!doctype html>
@@ -120,7 +131,7 @@ footer{margin:1.6rem 0 .4rem;text-align:center;font-size:.85rem;color:var(--mut)
 <script>
 const $ = id => document.getElementById(id);
 const btn = $('btn'), timeEl = $('time'), msg = $('msg'), titleEl = $('title'), listEl = $('list');
-let rec = null, chunks = [], t0 = 0, tick = null, wake = null;
+let rec = null, chunks = [], t0 = 0, tick = null, wake = null, rid = '', nchunk = 0;
 const pending = new Map();       // id -> {id, blob, type, title, seconds, state}; kept until the server says "saved"
 let server = /*NOTES*/[];
 const OFFSET = /*OFFSET*/0, VERSION = /*VERSION*/"";   // OFFSET 1 = the page shows yesterday
@@ -139,18 +150,21 @@ let dbp = null;
 function db(){
   if (!dbp) dbp = new Promise((res, rej) => {
     try {
-      const r = indexedDB.open('steno', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('pending', {keyPath: 'id'});
+      const r = indexedDB.open('steno', 2);
+      r.onupgradeneeded = () => {
+        if (!r.result.objectStoreNames.contains('pending')) r.result.createObjectStore('pending', {keyPath: 'id'});
+        if (!r.result.objectStoreNames.contains('chunks')) r.result.createObjectStore('chunks', {keyPath: 'k'});   // a recording in progress, one row per second
+      };
       r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
     } catch (e) { rej(e); }
   });
   return dbp;
 }
-async function idb(mode, fn){
+async function idb(mode, fn, name){
   try {
     const d = await db();
     return await new Promise((res, rej) => {
-      const store = d.transaction('pending', mode).objectStore('pending'), r = fn(store);
+      const store = d.transaction(name || 'pending', mode).objectStore(name || 'pending'), r = fn(store);
       r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
     });
   } catch (e) { return null; }
@@ -171,9 +185,22 @@ async function start(){
   const type = pickType();
   try {
     rec = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
-    chunks = [];
-    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    rec.onstop = () => finish(stream, rec.mimeType || type || 'audio/webm');
+    chunks = []; rid = newId(); nchunk = 0;
+    const me = rec, mine = rid, mime = (rec.mimeType || type || 'audio/webm').split(';')[0];
+    let over = false, why = '';
+    const end = () => { if (over) return; over = true; finish(stream, mime, why); };
+    me.ondataavailable = e => {                         // every second: kept in memory AND in IndexedDB, so a reload or a kill loses at most a second
+      if (!e.data || !e.data.size) return;
+      chunks.push(e.data);
+      const k = mine + ':' + String(nchunk++).padStart(6, '0');
+      idb('readwrite', s => s.put({k, rid: mine, type: mime, t0, at: Date.now(), blob: e.data}), 'chunks');
+    };
+    me.onstop = end;
+    me.onerror = e => {                                 // stop cleanly, keep what was recorded, say so
+      why = (e && e.error && e.error.name) || 'error';
+      try { if (me.state !== 'inactive') me.stop(); } catch (x) {}
+      setTimeout(end, 1500);                            // some browsers do not fire stop after an error
+    };
     rec.start(1000);
   } catch (e) {                                         // the browser refused: do not leave the microphone open with nothing to show
     stream.getTracks().forEach(t => t.stop()); rec = null;
@@ -183,21 +210,26 @@ async function start(){
   t0 = Date.now();
   hideBanner(); btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); showBanner('● Recording', ' Keep this screen open. Tap Stop when done.', 'rec-on'); say('');
   tick = setInterval(() => timeEl.textContent = fmt((Date.now() - t0)/1000), 250);
-  try { wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; }
+  await getWake();
+}
+async function getWake(){                               // the browser drops the lock when the page is hidden: ask again when it is back
+  try { if (wake && !wake.released) return; wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; }
 }
 function stop(){ if (rec && rec.state !== 'inactive') rec.stop(); }
-async function finish(stream, type){
+async function finish(stream, type, why){
   stream.getTracks().forEach(t => t.stop());
   clearInterval(tick); try { wake && wake.release(); } catch (e) {}
   const seconds = (Date.now() - t0)/1000;
   btn.textContent = 'Record'; btn.classList.remove('on'); timeEl.classList.remove('on'); hideBanner(); timeEl.textContent = '0:00';
   rec = null;
-  if (!chunks.length){ say('Nothing was recorded.', true); return; }
+  if (why) showBanner('Recording stopped (' + esc(why) + ')', chunks.length ? ' What was recorded so far is saved and uploading.' : ' Nothing was recorded. Tap Record to try again.');
+  if (!chunks.length){ if (!why) say('Nothing was recorded.', true); idb('readwrite', s => s.delete(IDBKeyRange.bound(rid + ':', rid + ':\uffff')), 'chunks'); return; }
   const n = {id: newId(), blob: new Blob(chunks, {type: type.split(';')[0]}), type: type.split(';')[0],
              title: titleEl.value.trim(), seconds, state: 'waiting'};
   titleEl.value = ''; chunks = [];
   pending.set(n.id, n); say('');
   await idb('readwrite', s => s.put({id: n.id, blob: n.blob, type: n.type, title: n.title, seconds: n.seconds}));
+  await idb('readwrite', s => s.delete(IDBKeyRange.bound(rid + ':', rid + ':\uffff')), 'chunks');   // only now: the whole recording is in 'pending'
   render(); upload(n);
 }
 btn.onclick = () => rec ? stop() : start();
@@ -230,12 +262,16 @@ async function upload(n, delay){
 // ---- the list
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 const LABEL = {waiting: ['Waiting', ''], uploading: ['Uploading…', 'blue'], retrying: ['No connection, retrying…', 'amber'], rejected: ['Rejected', 'red']};
-function render(){
+function render(force){
   const rows = [];
   for (const n of pending.values()){
     if (OFFSET) break;
     const [label, cls] = LABEL[n.state] || [n.state, ''];
     const rej = n.state === 'rejected';
+    if (n.state === 'recovered'){
+      rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="chip amber">Interrupted recording</span></div><div class="hint">This recording was cut off (the page was closed or reloaded). Upload what was saved?</div><div class="acts"><button type="button" class="fix" data-act="drop" data-id="${esc(n.id)}">Discard</button><button type="button" class="fix go" data-act="upload" data-id="${esc(n.id)}">Upload</button></div></div>`);
+      continue;
+    }
     rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="chip ${cls}">${label}</span>
       ${n.title ? '<b class="ttl">' + esc(n.title) + '</b>' : ''}</div>${rej ? '<div class="hint">Not uploaded: ' + esc(n.err) + '</div><div class="acts"><button type="button" class="fix" data-act="discard" data-id="' + esc(n.id) + '">Discard</button><button type="button" class="fix go" data-act="again" data-id="' + esc(n.id) + '">Try again</button></div>' : ''}</div>`);
   }
@@ -250,7 +286,7 @@ function render(){
   const html = rows.join('') || '<div class="note empty">' + (OFFSET ? 'Nothing yesterday.' : 'Nothing yet. Tap Record and talk.') + '</div>';
   if (html === lastHtml) return;
   const sel = window.getSelection();                    // do not rebuild the list under a text selection the user is making
-  if (sel && !sel.isCollapsed && listEl.contains(sel.anchorNode)) return;
+  if (!force && sel && !sel.isCollapsed && listEl.contains(sel.anchorNode)) return;
   lastHtml = html; listEl.innerHTML = html;
 }
 const sendUi = new Map();                               // note id -> {armed: until, msg, err, busy}
@@ -312,7 +348,7 @@ async function copyNote(id){
     say(ok ? '' : 'Could not copy: the text is selected, use Copy in the phone menu.', !ok);
     if (!ok) return;
   }
-  copied.set(id, Date.now() + 1800); render();
+  copied.set(id, Date.now() + 1800); render(true);      // forced: the text is selected now, and that must not block the redraw
   setTimeout(render, 1850);
 }
 listEl.addEventListener('click', e => {
@@ -322,6 +358,8 @@ listEl.addEventListener('click', e => {
   const id = b.dataset.id, act = b.dataset.act;
   if (act === 'retry') retryNote(id);
   else if (act === 'discard'){ pending.delete(id); idb('readwrite', s => s.delete(id)); render(); }
+  else if (act === 'drop'){ const n = pending.get(id); pending.delete(id); if (n) idb('readwrite', s => s.delete(IDBKeyRange.bound(n.rid + ':', n.rid + ':\uffff')), 'chunks'); render(); }
+  else if (act === 'upload'){ const n = pending.get(id); if (n) keepRecovered(n); }
   else if (act === 'again'){ const n = pending.get(id); if (n){ n.state = 'waiting'; n.err = ''; upload(n); } }
 });
 let polling = null, pollRun = 0, offline = false;
@@ -336,16 +374,34 @@ async function poll(){
   if (!list && !offline){ offline = true; say('Cannot reach the computer. The list below may be out of date.', true); }
   else if (list && offline){ offline = false; say(''); }
   render();
-  const busy = server.some(n => n.status === 'queued' || n.status === 'working') || [...pending.values()].some(n => n.state !== 'rejected');
+  const busy = server.some(n => n.status === 'queued' || n.status === 'working') || [...pending.values()].some(n => n.state !== 'rejected' && n.state !== 'recovered');
   polling = setTimeout(poll, busy ? 2500 : 15000);
 }
 window.addEventListener('beforeunload', e => { if (rec) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('visibilitychange', () => {   // a phone throttles timers in the background: retry as soon as the page is back
   if (document.hidden) return;
+  if (rec) getWake();
   for (const n of pending.values()) if (n.state === 'retrying') upload(n);
   poll();
 });
 window.addEventListener('online', () => { for (const n of pending.values()) if (n.state === 'retrying') upload(n); });
+// ---- a recording that was cut off (reload, kill, phone call): its chunks are still in IndexedDB; the user decides
+async function recover(){
+  const rows = await idb('readonly', s => s.getAll(), 'chunks') || [], by = new Map();
+  for (const c of rows){ if (!by.has(c.rid)) by.set(c.rid, []); by.get(c.rid).push(c); }
+  for (const [r, cs] of by){
+    cs.sort((a, b) => a.k < b.k ? -1 : 1);
+    const type = cs[0].type || 'audio/webm';
+    const id = newId();
+    pending.set(id, {id, rid: r, blob: new Blob(cs.map(c => c.blob), {type}), type, title: '', seconds: Math.max(1, (cs[cs.length-1].at - cs[0].t0) / 1000), state: 'recovered'});
+  }
+  render();
+}
+async function keepRecovered(n){                         // the user said upload: into 'pending' first, then the chunks go
+  await idb('readwrite', s => s.put({id: n.id, blob: n.blob, type: n.type, title: n.title, seconds: n.seconds}));
+  await idb('readwrite', s => s.delete(IDBKeyRange.bound(n.rid + ':', n.rid + ':\uffff')), 'chunks');
+  n.state = 'waiting'; upload(n);
+}
 // ?state=NAME shows a state that only exists in the browser (for screenshots); it does not touch the server or IndexedDB
 const STATE = new URLSearchParams(location.search).get('state') || '';
 function demoState(){
@@ -357,6 +413,8 @@ function demoState(){
     [['waiting', 12], ['uploading', 31], ['retrying', 95], ['rejected', 4000]].forEach(([state, s], i) =>
       pending.set('p' + i, {id: 'p' + i, seconds: s, state, title: i % 2 ? '' : 'Voice memo ' + (i + 1), err: 'too large (max 200 MB)'}));
   }
+  if (STATE === 'recovered') pending.set('rv', {id: 'rv', rid: 'x', seconds: 154, state: 'recovered', title: ''});
+  if (STATE === 'banner-stopped') showBanner('Recording stopped (UnknownError)', ' What was recorded so far is saved and uploading.');
   if (STATE === 'sending' && top) sendUi.set(top.id, {busy: true});
   if (STATE === 'send-error' && top) sendUi.set(top.id, {err: true, msg: 'dashbeam not reachable'});
   if (STATE === 'send-armed' && top){ top.sent = {tag: 'manager', to: 'manager'}; sendUi.set(top.id, {armed: Date.now() + 36e5}); }
@@ -368,6 +426,7 @@ if (STATE) demoState(); else
 (async () => {
   const saved = await idb('readonly', s => s.getAll());
   for (const p of saved || []){ const n = {...p, state: 'waiting'}; pending.set(n.id, n); upload(n); }
+  await recover();
   poll();
 })();
 </script></body></html>

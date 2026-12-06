@@ -38,6 +38,24 @@ waitfor() {    # waitfor ID STATUS: until the note has that status (max 20 s)
   for _ in $(seq 200); do [[ $(field "$1" status) == "$2" ]] && return 0; sleep 0.1; done; return 1
 }
 
+# ---- a note belongs to the day it was saved; a note state without status does not stop the server; the page template is filled in one pass
+stop; fresh; start ""
+YDAY=$(date -d yesterday +%F)
+printf '{"id": "sssssss1-0001", "start": "%sT23:58:00", "title": "Late one", "seconds": 300, "audio": "audio/x.webm", "status": "done", "text": "Across midnight.", "error": ""}' "$YDAY" > "$A/phone/sssssss1-0001.json"
+printf '{"id": "sssssss1-0002", "start": "%sT12:00:00", "title": "Yesterday one", "seconds": 5, "audio": "audio/y.webm", "status": "done", "text": "Yesterday text.", "error": ""}' "$YDAY" > "$A/phone/sssssss1-0002.json"
+printf '{"id": "sssssss1-0003", "start": "%sT23:59:00", "saved": "%sT00:00:30", "title": "Saved today", "seconds": 5, "audio": "audio/z.webm", "status": "done", "text": "New style.", "error": ""}' "$YDAY" "$DAY" > "$A/phone/sssssss1-0003.json"
+stop; start ""
+check "a note finished after midnight shows under Today (old notes: start + length), at its finish time; one that ended yesterday stays under Yesterday" 'T=$(curl -s $URL/api/notes); Y=$(curl -s "$URL/api/notes?day=yesterday"); [[ $T == *"Across midnight."* && $T == *"\"time\": \"00:03\""* && $T == *"New style."* && $T == *"\"time\": \"00:00\""* && $T != *"Yesterday text."* && $Y == *"Yesterday text."* && $Y != *"Across midnight."* && $Y != *"New style."* ]]'
+check "a note posted now has saved set, and is under Today" 'post "$W/fx/android.webm" sssssss1-0004 audio/webm "" 3 >/dev/null; grep -q "\"saved\": \"$DAY" "$A/phone/sssssss1-0004.json" && [[ $(curl -s $URL/api/notes) == *sssssss1-0004* ]]'
+stop; fresh; start ""
+printf '{"id": "tttttttt-0001", "start": "%sT10:00:00", "title": "No status", "seconds": 5, "audio": "audio/x.webm", "text": "Has text.", "error": ""}' "$DAY" > "$A/phone/tttttttt-0001.json"
+printf '{"id": "tttttttt-0002", "start": "%sT10:01:00", "title": "No status no text", "seconds": 5, "audio": "audio/none.webm"}' "$DAY" > "$A/phone/tttttttt-0002.json"
+stop; start ""
+check "a note state without status: the server starts, the note is done (it has text) or queued again (it has none), and the log says so" '[[ $(field tttttttt-0001 status) == done && $(field tttttttt-0001 text) == "Has text." ]] && [[ $(curl -s -o /dev/null -w %{http_code} $URL/api/notes) == 200 ]] && grep -q "tttttttt-0001.json has no valid status: treated as done" "$LOG" && grep -q "tttttttt-0002.json has no valid status: treated as queued" "$LOG"'
+printf '{"id": "uuuuuuuu-0001", "start": "%sT10:02:00", "title": "x/*OFFSET*/0y /*NOTES*/[] z", "seconds": 5, "audio": "audio/x.webm", "status": "done", "text": "T", "error": ""}' "$DAY" > "$A/phone/uuuuuuuu-0001.json"
+stop; start ""
+check "the page template is filled in one pass: a title that looks like a placeholder stays as it is, the real ones are filled" 'P=$(curl -s $URL/); [[ $(grep -o "x/\*OFFSET\*/0y" <<<"$P" | wc -l) == 1 ]] && grep -q "OFFSET = 0, VERSION" <<<"$P" && grep -q "x/\*OFFSET\*/0y /\*NOTES\*/\[\] z" <<<"$P"'
+
 # ---- upload: audio saved, text appended in the session format
 fresh; start ""
 check "listens on 127.0.0.1 only" 'ss -ltn | grep -q "127.0.0.1:$PORT " && ! ss -ltn | grep -qE "(0.0.0.0|\*|\[::\]):$PORT "'
