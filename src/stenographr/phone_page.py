@@ -262,6 +262,7 @@ listEl.addEventListener('click', e => {
 });
 let polling = null;
 async function poll(){
+  if (STATE) return;
   clearTimeout(polling);
   try { const r = await fetch('/api/notes'); if (r.ok) server = await r.json(); } catch (e) {}
   render();
@@ -275,7 +276,25 @@ document.addEventListener('visibilitychange', () => {   // a phone throttles tim
   poll();
 });
 window.addEventListener('online', () => { for (const n of pending.values()) if (n.state === 'retrying') upload(n); });
+// ?state=NAME shows a state that only exists in the browser (for screenshots); it does not touch the server or IndexedDB
+const STATE = new URLSearchParams(location.search).get('state') || '';
+function demoState(){
+  const top = server.slice().reverse().find(n => n.text);       // the newest note with text: the one at the top of the list
+  if (STATE === 'empty') server = [];
+  if (STATE === 'recording'){ btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.textContent = '0:42'; say('Recording…'); }
+  if (STATE === 'mic-error'){ server = []; say('No microphone: allow it for this page and try again.', true); }
+  if (STATE === 'pending'){
+    [['waiting', 12], ['uploading', 31], ['retrying', 95], ['rejected', 4000]].forEach(([state, s], i) =>
+      pending.set('p' + i, {id: 'p' + i, seconds: s, state, title: i % 2 ? '' : 'Voice memo ' + (i + 1), err: 'too large (max 200 MB)'}));
+  }
+  if (STATE === 'sending' && top) sendUi.set(top.id, {busy: true});
+  if (STATE === 'send-error' && top) sendUi.set(top.id, {err: true, msg: 'dashbeam not reachable'});
+  if (STATE === 'send-armed' && top){ top.sent = {tag: 'manager', to: 'manager'}; sendUi.set(top.id, {armed: Date.now() + 36e5}); }
+  if (STATE === 'copied' && top) copied.set(top.id, Date.now() + 36e5);
+  render();
+}
 render();
+if (STATE) demoState(); else
 (async () => {
   const saved = await idb('readonly', s => s.getAll());
   for (const p of saved || []){ const n = {...p, state: 'waiting'}; pending.set(n.id, n); upload(n); }

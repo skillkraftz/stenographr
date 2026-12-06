@@ -91,6 +91,8 @@ It is global, so it takes Ctrl+` from apps that use it.
 
 ## Dictate from your phone
 
+(`stenographr phone --demo` shows the page with made-up notes and touches nothing real; pictures of every state: `docs/img/surfaces/`.)
+
 `stenographr phone` is a small web page for dictating on the phone: the note lands in the day's file and its audio in `audio/`, like laptop
 dictation (mode `phone`). It listens on `127.0.0.1:3111` only; your phone reaches it over Tailscale, which provides the HTTPS that phones
 require for the microphone. Tailnet only, never Funnel.
