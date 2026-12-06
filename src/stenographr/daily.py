@@ -44,6 +44,30 @@ def append_line(path: Path, text: str) -> None:
         os.close(fd)
 
 
+def replace_failed_block(path: Path, mode: str, audio: str, text: str) -> bool:
+    """Swap the FAILED block of `mode` for `audio` (the last one, if several) for `text`, a whole block. False
+    (nothing written) if there is none. Written in place, not renamed over, so a writer that has the file open
+    keeps appending to the same file."""
+    try:
+        with open(path, "r+", encoding="utf-8") as f:
+            lines = f.read().splitlines(keepends=True)
+            for i in range(len(lines) - 1, -1, -1):
+                m = _START.match(lines[i].rstrip("\n"))
+                if not (m and m.group(2) == mode and m.group(4) == audio):
+                    continue
+                j = next((k for k in range(i + 1, len(lines)) if lines[k].startswith(("end: ", "start: "))), None)
+                if j is None or not lines[j].startswith("end: ") or not _END.match(lines[j].rstrip("\n")).group(1).startswith("FAILED"):
+                    continue
+                lines[i:j + 1] = [text]
+                f.seek(0)
+                f.write("".join(lines))
+                f.truncate()
+                return True
+    except FileNotFoundError:
+        return False
+    return False
+
+
 def daily_path(archive: Path, day: dt.datetime) -> Path:
     return archive / f"steno-{day:%Y-%m-%d}.txt"
 
