@@ -323,11 +323,15 @@ class Store:
     def _fail(self, nid: str, why: str) -> None:
         n = self.notes[nid]
         start = dt.datetime.fromisoformat(n["start"])
-        self._append(start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], [], n["seconds"], daily.failed(why)), nid)
+        self._append(start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], [], n["seconds"], daily.failed(why)), nid, n["audio"])
         self.update(nid, status="failed", error=why)
 
-    def _append(self, start: dt.datetime, text: str, nid: str) -> None:
+    def _append(self, start: dt.datetime, text: str, nid: str, audio: str | None = None) -> None:
+        """Append a block; with `audio` (a transcribe-again), the note's FAILED block is replaced if it is there."""
         try:
+            path = daily.daily_path(self.cfg.archive, start)
+            if audio and daily.replace_failed_block(path, NAME, audio, text):
+                return
             daily.append_line(daily.daily_path(self.cfg.archive, start), text)
         except OSError as e:
             self.log.error(nid, f"could not write the daily file: {type(e).__name__}: {e}")
@@ -364,7 +368,7 @@ class Store:
         lines = [(start + dt.timedelta(seconds=s["start"]), s["text"].strip()) for s in segs if s["text"].strip()]
         seconds = len(audio) / clipmod.SR
         status = daily.ok(no_speech=not lines)
-        self._append(start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], lines, seconds, status), nid)
+        self._append(start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], lines, seconds, status), nid, n["audio"])
         self.update(nid, status="done", text=" ".join(t for _, t in lines), seconds=seconds)
         self.write_file(nid)
         self.log.info(nid, f"finish: {len(lines)} lines, {status}")
