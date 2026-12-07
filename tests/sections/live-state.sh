@@ -125,7 +125,17 @@ print("QUIT-picking:", early, v.exited, s3.got)
 v = V3(); f = LiveFlow(cfg, log, "cpu", True, v); s3 = f.session = FS3()
 f.state.go(Phase.RECORDING); f.state.go(Phase.CLEANING); f.state.go(Phase.REVIEW); f.on_quit()
 print("QUIT-review:", v.exited, s3.got)
+# 10. Ctrl+Q while recording = Stop, then Close once review is reached: the take is kept and delivered
+class FS4(FS3):
+    stops = 0
+    def request_stop(self): self.stops += 1
+v = V3(); f = LiveFlow(cfg, log, "cpu", True, v); s4 = f.session = FS4()
+f.state.go(Phase.RECORDING); f.on_quit()
+mid = (f.phase.value, v.exited, s4.stops, list(s4.got))
+f.state.go(Phase.CLEANING); f._review(s4)
+print("QUIT-recording:", mid, v.exited, s4.got)
 PY
+check "Ctrl+Q while recording stops the take (no exit yet), then at Review delivers close" 'grep -qx "QUIT-recording: (.stopping., False, 1, \[\]) True \[.close.\]" "$W/st.out"'
 check "Ctrl+Q while stopping or cleaning waits (no exit, says busy), then closes at Review through deliver(close)" 'grep -qx "QUIT-stopping: False False True None True" "$W/st.out" && grep -qx "QUIT-cleaning: False False True None True" "$W/st.out"'
 check "Ctrl+Q while picking waits for the picker, then delivers close; at Review it delivers close at once" 'grep -qx "QUIT-picking: False True \[.close.\]" "$W/st.out" && grep -qx "QUIT-review: True \[.close.\]" "$W/st.out"'
 check "failed Copy returns to Review with all buttons, error in the status, take kept; a retry then delivers" 'grep -qx "FAILED-copy: review (.copy., .append., .send., .close.) True True False" "$W/st.out" && grep -qx "RETRY-copy: True None" "$W/st.out"'

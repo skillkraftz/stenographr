@@ -237,12 +237,15 @@ class LiveFlow:
         elif self.state.is_in(P.READY, P.ERROR):
             self.view.exit()
 
-    def on_quit(self) -> None:                         # Ctrl+Q: like Close, but in a busy phase it waits for the phase, then closes
+    def on_quit(self) -> None:                         # Ctrl+Q: like Close; while recording it is Stop then Close, in a busy phase it waits, then closes
         if self.state.is_in(P.PICKING, P.CLEANING, P.STOPPING):
             self.quit_pending = True
             self.view.status("Busy, finishing… (closing when done)")
-        elif self.state.is_in(P.RECORDING, P.STARTING):
-            self.view.exit()                           # unchanged: Textual's default quit (not part of this fix)
+        elif self.state.is_in(P.RECORDING):
+            self.quit_pending = True                   # Stop, then Close: the take is transcribed and delivered, never dropped
+            self.on_stop()
+        elif self.state.is_in(P.STARTING):
+            self.view.exit()                           # nothing is recording yet
         else:
             self.on_close()
 
