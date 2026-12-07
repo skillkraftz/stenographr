@@ -6,7 +6,7 @@ let failed = 0;
 const check = (name, cond) => { console.log((cond ? 'ok   ' : 'FAIL ') + name); if (!cond) failed++; };
 
 function el(hooks){ return {hidden: true, className: '', textContent: '', innerHTML: '', value: '', href: '', dataset: {}, style: {},
-  classList: {add(){}, remove(){}}, addEventListener(){}, closest(){ return null; }, contains(){ return !!hooks.sel; }}; }
+  classList: {add(){}, remove(){}}, addEventListener(n, f){ hooks[n] = f; }, closest(){ return null; }, contains(){ return !!hooks.sel; }}; }
 
 // A tiny in-memory IndexedDB: stores = {pending: Map, chunks: Map}, keyed by id / k. Answers in microtasks, so the page's start-up is done by the time a test runs.
 function fakeIDB(stores){
@@ -128,6 +128,42 @@ async function run(hooks, media, testCode){
   check('leftover chunks: Upload sends the whole recording and clears the chunks', h.calls.some(c => c[1] === 'POST' && c[2] === 4) && stores.chunks.size === 0);
 
   check('leftover chunks: the title typed during the recording is kept', r.title === 'Garden plan' && /Garden plan/.test(r.html));
+
+  // the microphone: each kind of failure says what is wrong and what to do
+  for (const [name, re] of [['NotAllowedError', /blocked/], ['NotFoundError', /No microphone found/], ['NotReadableError', /busy/], ['WeirdError', /did not open.*WeirdError/]]) {
+    r = await run({}, {mediaDevices: {getUserMedia: async () => { const e = new Error('x'); e.name = name; throw e; }}, MediaRecorder: Fake}, `
+      await start(); return {b: banner.innerHTML, hidden: banner.hidden, dis: btn.disabled, rec};`);
+    check('microphone ' + name + ': banner says the cause and the fix, button usable again, no recorder', re.test(r.b) && /Record again|Reload/.test(r.b) && r.hidden === false && r.dis === false && r.rec === null);
+  }
+
+  // a recording is deleted by a second tap only (Discard sits next to Upload / Try again)
+  stores = {pending: new Map(), chunks: new Map()};
+  h = {};
+  r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores}, `
+    pending.set('rej-1', {id: 'rej-1', seconds: 3, state: 'rejected', err: 'too large', title: ''}); render(true);
+    const click = hooks.click;
+    click({target: {closest: s => s === '.copy' || s === '.send' ? null : {dataset: {id: 'rej-1', act: 'discard'}}}});
+    const afterOne = pending.has('rej-1'), label1 = listEl.innerHTML;
+    click({target: {closest: s => s === '.copy' || s === '.send' ? null : {dataset: {id: 'rej-1', act: 'discard'}}}});
+    return {afterOne, label1, afterTwo: pending.has('rej-1')};`);
+  check('Discard: the first tap only asks ("Tap again to delete"), the second deletes', r.afterOne === true && /Tap again to delete/.test(r.label1) && r.afterTwo === false);
+
+  // a finished note without text says so (it used to be an empty card), and a failed one says what to tap
+  r = await run({}, none, `
+    server = [{id: 'n-1', status: 'done', time: '07:00', title: '', text: ''}, {id: 'n-2', status: 'failed', time: '07:05', title: '', text: ''}]; render(true);
+    return listEl.innerHTML;`);
+  check('done note with no text: "No speech was found"; failed note: "Tap Transcribe again"', /No speech was found/.test(r) && /Tap Transcribe again/.test(r));
+
+  // a second tap on Upload (interrupted recording) does not save twice
+  stores = {pending: new Map(), chunks: new Map()};
+  stores.chunks.set('r2:000000', {k: 'r2:000000', rid: 'r2', type: 'audio/webm', t0: 1000, at: 3000, blob: new Blob(['aa'])});
+  h = {calls: []};
+  r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores}, `
+    hooks.fetch = async (u, o) => { hooks.calls.push([u, o && o.method]); return {ok: true, json: async () => []}; };
+    const n = [...pending.values()][0];
+    const a = keepRecovered(n), b = keepRecovered(n); await Promise.all([a, b]); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+    return hooks.calls.filter(c => c[1] === 'POST').length;`);
+  check('Upload tapped twice on an interrupted recording: one upload', r === 1);
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log('FAIL harness: ' + e.stack); process.exit(1); });
