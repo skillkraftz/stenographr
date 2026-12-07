@@ -84,6 +84,17 @@ check "same placeholder in the archive, logged as INFO" 'cmp -s "$OUT/20250102_0
 FAKE_FF_NOAUDIO=1 steno clip "$VN" --out "$OUT" --device cpu >/dev/null 2>&1; echo $? > "$W/rc"
 check "second run refuses it" '[[ $(cat "$W/rc") == 1 ]] && grep -q "refused: already transcribed" "$LOG"'
 
+echo "== same stem, different extension"
+fresh; VA=$(mkvid take.mp4); VB=$(mkvid take.mov); VC=$(mkvid solo.mp4)
+for v in "$VA" "$VB" "$VC"; do "$PY" -c 'import os,sys; os.utime(sys.argv[1], (1700000000, 1700000000))' "$v"; done
+steno clip "$VA" "$VB" "$VC" --out "$OUT" --device cpu >/dev/null 2>"$W/e"; echo $? > "$W/rc"
+D=$(date -d @1700000000 '+%Y-%m-%d')
+check "a.mp4 and a.mov: both transcribed, exit 0, never 'already transcribed'" '[[ $(cat "$W/rc") == 0 ]] && ! grep -q "already transcribed" "$W/e"'
+check "distinct names in other/ and next to the sources (extension added)" '[[ -f $A/other/$D-take.mp4.txt && -f $A/other/$D-take.mov.txt && -f $OUT/take.mp4.txt && -f $OUT/take.mov.txt ]]'
+check "a lone file keeps the plain name" '[[ -f $A/other/$D-solo.txt && -f $OUT/solo.txt ]]'
+steno clip "$VB" --out "$OUT" --device cpu >/dev/null 2>"$W/e"; echo $? > "$W/rc"
+check "redoing take.mov is still refused (its own name)" '[[ $(cat "$W/rc") == 1 ]] && grep -q "take.mov: already transcribed" "$W/e"'
+
 echo "== model loaded once per run"
 fresh; V1=$(mkvid 20261108_063820.mp4); V2=$(mkvid 20261108_070641.mp4); V3=$(mkvid 20261108_081500.mp4)
 export FAKE_ENGINE_COUNT=$W/count; : > "$FAKE_ENGINE_COUNT"

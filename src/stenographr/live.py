@@ -98,19 +98,21 @@ class LiveSession:
         try:
             segs, _ = transcribe_audio(self.cfg, self.log, r.engines, NAME, r.pcm, self.requested,
                                        method="transcribe_long")
-        except Exception as e:                     # noqa: BLE001
+            lines = [(r.t0 + dt.timedelta(seconds=s["start"]), s["text"].strip()) for s in segs if s["text"].strip()]
+            if not lines:                          # the pass found nothing: keep what was said live
+                self.log.warn(NAME, "clean pass returned no text: using the live phrases")
+                lines = [(r.t0, " ".join(r.texts))]
+            clean_text = " ".join(t for _, t in lines)
+            r.sess.marker("clean:")
+            for when, text in lines:
+                r.sess.line(text, when)
+        except Exception as e:                     # noqa: BLE001 - any failure (engine, bad segments, daily file): the hint shows
             self.clean_failed = True
+            self.clean_text = ""
             tb = traceback.extract_tb(e.__traceback__)[-1]
             self.log.error(NAME, f"clean pass failed: {type(e).__name__}: {e} (at {Path(tb.filename).name}:{tb.lineno})")
             raise
-        lines = [(r.t0 + dt.timedelta(seconds=s["start"]), s["text"].strip()) for s in segs if s["text"].strip()]
-        if not lines:                              # the pass found nothing: keep what was said live
-            self.log.warn(NAME, "clean pass returned no text: using the live phrases")
-            lines = [(r.t0, " ".join(r.texts))]
-        r.sess.marker("clean:")
-        for when, text in lines:
-            r.sess.line(text, when)
-        self.clean_text = " ".join(t for _, t in lines)
+        self.clean_text = clean_text
         return self.clean_text
 
     def text(self) -> str:
