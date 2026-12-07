@@ -34,6 +34,7 @@ SEEDS = [  # (time, title, status, text, sent, deliver, delivery state)
     ("13:20", "Meeting notes", "working", "", None, None, None),
     ("13:25", "", "queued", "", None, None, None),
     ("14:00", "Send will fail", "done", "Pressing Send on this one shows what happens when the manager is down.", None, None, None),
+    ("14:10", "Quiet room", "done", "", None, None, None),
 ]
 
 

@@ -317,7 +317,7 @@ stop; fresh; mkconf ""; : > "$W/srv.out"
 steno phone --demo --port 0 > "$W/srv.out" 2> "$W/srv.err" & SPID=$!
 for _ in $(seq 100); do grep -q "made-up notes on" "$W/srv.out" && break; sleep 0.1; done
 URL=http://127.0.0.1:$(grep -o ':[0-9]*  ' "$W/srv.out" | tr -d ': ')
-check "demo: the list has notes of every kind (done, sent, working, queued, failed) and no real archive was created" 'L=$(curl -s $URL/api/notes); [[ $(grep -o "\"status\": \"done\"" <<<"$L" | wc -l) == 8 && $L == *"\"status\": \"failed\""* && $L == *"\"status\": \"queued\""* && $L == *"\"status\": \"working\""* && $L == *"\"to\": \"task:42\""* && ! -e $A ]]'
+check "demo: the list has notes of every kind (done, sent, working, queued, failed) and no real archive was created" 'L=$(curl -s $URL/api/notes); [[ $(grep -o "\"status\": \"done\"" <<<"$L" | wc -l) == 9 && $L == *"\"status\": \"failed\""* && $L == *"\"status\": \"queued\""* && $L == *"\"status\": \"working\""* && $L == *"\"to\": \"task:42\""* && ! -e $A ]]'
 check "demo: Send to manager works, and fails like a dashbeam that is down for the note titled Send will fail" '[[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"tag\":\"manager\"}" $URL/api/notes/demo-note-0002/send) == 200 && $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"tag\":\"manager\"}" $URL/api/notes/demo-note-0011/send) == 502 ]]'
 check "demo: the page knows ?state= (empty, recording, mic-error, pending, sending, send-error, send-armed, copied)" '[[ $(curl -s "$URL/?state=empty" | grep -c "STATE === ") -ge 8 ]]'
 stop
