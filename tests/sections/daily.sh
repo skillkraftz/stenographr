@@ -48,9 +48,15 @@ ths = [threading.Thread(target=start) for _ in range(2)]
 [x.start() for x in ths]; [x.join() for x in ths]
 Path.exists = real_exists
 print("HEADER-ONCE:", hp.read_text().count("# header"))
+# 5. a replace keeps the file's mode; a temp file left by a crashed run is removed
+p.write_text(other + failed); os.chmod(p, 0o600)
+stale = d / f".{p.name}.99999.tmp"; stale.write_text("junk")
+daily.replace_failed_block(p, "phone", "audio/a.opus", good)
+print("MODE:", oct(p.stat().st_mode & 0o777), "STALE-GONE:", not stale.exists())
 PY
 check "a crash in os.replace leaves the daily file untouched and no temp file" 'grep -qx "CRASH: raised" "$W/d.out" && grep -qx "CRASH-INTACT: True True" "$W/d.out"'
 check "replace swaps the FAILED block; a missing block or file returns False" 'grep -qx "REPLACE: True True True" "$W/d.out" && grep -qx "NONE: False False" "$W/d.out"'
 check "appends racing with replaces are all kept, in order" 'grep -qx "RACE: True" "$W/d.out"'
 check "two sessions creating one daily file write its header once" 'grep -qx "HEADER-ONCE: 1" "$W/d.out"'
+check "a replace keeps the file mode and removes a stale temp file" 'grep -qx "MODE: 0o600 STALE-GONE: True" "$W/d.out"'
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

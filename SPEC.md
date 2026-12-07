@@ -81,7 +81,7 @@ clip: 2026-11-09 08:40:00 · 20261109_090000 · FAILED: see steno.log
 clip: 2026-11-09 08:41:00 · 20261109_083630 · refused: already transcribed
 ```
 The word before the time is `clip` for Samsung-named videos and `other` for the rest. The time is
-when the line was written. If writing the manifest itself fails, that is logged to `steno.log`
+when the line was written. The name is the transcript's stem, with `.ext` added when a same-stem sibling exists (`a.mov`). If writing the manifest itself fails, that is logged to `steno.log`
 and the run carries on (the transcript still counts).
 
 Dictation sessions, written by
@@ -99,7 +99,7 @@ end: 2026-11-10 20:07:30 · 1m30s · ok · copied
 ```
 - **`live` blocks:** the live phrases are appended as they are recognised (so a crash
   keeps everything said); `clean:` and the clean lines are appended when the session has been
-  re-transcribed in one pass; the end line carries what was done with the clean text: `ok · copied`,
+  re-transcribed in one pass (the label and all its lines in one write, so a failure leaves no half block); the end line carries what was done with the clean text: `ok · copied`,
   `ok · appended to claude <session>`, `ok · sent to claude <session>`, `ok · new take`, `ok · closed`, `ok · not copied (window closed)` (the window
   went away), or `FAILED: ...`
   (`clipboard failed`, `send to claude failed`, `clean pass failed`). If the clean pass failed but a choice was

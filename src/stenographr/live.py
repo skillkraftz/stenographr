@@ -103,9 +103,7 @@ class LiveSession:
                 self.log.warn(NAME, "clean pass returned no text: using the live phrases")
                 lines = [(r.t0, " ".join(r.texts))]
             clean_text = " ".join(t for _, t in lines)
-            r.sess.marker("clean:")
-            for when, text in lines:
-                r.sess.line(text, when)
+            r.sess.block("clean:", lines)          # one write: never a half-written clean block
         except Exception as e:                     # noqa: BLE001 - any failure (engine, bad segments, daily file): the hint shows
             self.clean_failed = True
             self.clean_text = ""
