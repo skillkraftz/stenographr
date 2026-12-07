@@ -96,7 +96,48 @@ for first in ("copy", "send"):
     print(f"RETRY-{first}:", v.exited, f.session)
 tk = V2(); f = LiveFlow(cfg, log, "cpu", True, tk); f.state.go(Phase.RECORDING); f.tick()
 print("QESC-REC:", "q/Esc disabled until Stop" in tk.st[-1])
+
+# 9. Ctrl+Q in a busy phase waits, then closes like Close (deliver "close": clipboard included); never exits early
+class V3(V2):
+    def clear_log(self): pass
+    def write_log(self, t): pass
+    def set_claude_enabled(self, b): pass
+    def set_project(self, n): pass
+class FS3:
+    done = False; clean_failed = False; result = None
+    def __init__(self): self.got = []
+    def text(self): return "hello"
+    def deliver(self, choice, name=None, pane=None): self.got.append(choice); return "ok · " + choice
+for ph in (Phase.STOPPING, Phase.CLEANING):
+    v = V3(); f = LiveFlow(cfg, log, "cpu", True, v); f.session = FS3()
+    f.state.go(Phase.RECORDING); f.state.go(Phase.STOPPING)
+    if ph == Phase.CLEANING: f.state.go(Phase.CLEANING)
+    f.on_quit()
+    early = v.exited
+    f.state.go(Phase.CLEANING) if f.phase == Phase.STOPPING else None
+    f._review(f.session)
+    print(f"QUIT-{ph.value}:", early, f.quit_pending, v.exited, f.session, "busy" in v.st[0].lower())
+v = V3(); f = LiveFlow(cfg, log, "cpu", True, v); s3 = f.session = FS3()
+f.state.go(Phase.RECORDING); f.state.go(Phase.CLEANING); f.state.go(Phase.REVIEW); f.state.go(Phase.PICKING)
+f.on_quit(); early = v.exited
+f.state.go(Phase.REVIEW); f._finish_pending_quit()
+print("QUIT-picking:", early, v.exited, s3.got)
+v = V3(); f = LiveFlow(cfg, log, "cpu", True, v); s3 = f.session = FS3()
+f.state.go(Phase.RECORDING); f.state.go(Phase.CLEANING); f.state.go(Phase.REVIEW); f.on_quit()
+print("QUIT-review:", v.exited, s3.got)
+# 10. Ctrl+Q while recording = Stop, then Close once review is reached: the take is kept and delivered
+class FS4(FS3):
+    stops = 0
+    def request_stop(self): self.stops += 1
+v = V3(); f = LiveFlow(cfg, log, "cpu", True, v); s4 = f.session = FS4()
+f.state.go(Phase.RECORDING); f.on_quit()
+mid = (f.phase.value, v.exited, s4.stops, list(s4.got))
+f.state.go(Phase.CLEANING); f._review(s4)
+print("QUIT-recording:", mid, v.exited, s4.got)
 PY
+check "Ctrl+Q while recording stops the take (no exit yet), then at Review delivers close" 'grep -qx "QUIT-recording: (.stopping., False, 1, \[\]) True \[.close.\]" "$W/st.out"'
+check "Ctrl+Q while stopping or cleaning waits (no exit, says busy), then closes at Review through deliver(close)" 'grep -qx "QUIT-stopping: False False True None True" "$W/st.out" && grep -qx "QUIT-cleaning: False False True None True" "$W/st.out"'
+check "Ctrl+Q while picking waits for the picker, then delivers close; at Review it delivers close at once" 'grep -qx "QUIT-picking: False True \[.close.\]" "$W/st.out" && grep -qx "QUIT-review: True \[.close.\]" "$W/st.out"'
 check "failed Copy returns to Review with all buttons, error in the status, take kept; a retry then delivers" 'grep -qx "FAILED-copy: review (.copy., .append., .send., .close.) True True False" "$W/st.out" && grep -qx "RETRY-copy: True None" "$W/st.out"'
 check "failed Send returns to Review with all buttons; Copy afterwards works" 'grep -qx "FAILED-send: review (.copy., .append., .send., .close.) True True False" "$W/st.out" && grep -qx "RETRY-send: True None" "$W/st.out"'
 check "while recording the status says q/Esc are disabled until Stop" 'grep -qx "QESC-REC: True" "$W/st.out"'

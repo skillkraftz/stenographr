@@ -241,6 +241,9 @@ class LiveApp(App):
     def action_close(self) -> None:
         self.flow.on_close()
 
+    async def action_quit(self) -> None:               # Textual's Ctrl+Q: never drops a take that is being finished
+        self.flow.on_quit()
+
     def action_append(self) -> None:
         self.flow.on_claude("append")
 

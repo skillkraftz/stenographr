@@ -33,6 +33,7 @@ class LiveFlow:
         self.claude_default: str | None = None
         self.claude_pane: str | None = None
         self.claude_panes: dict[str, str] = {}
+        self.quit_pending = False                  # Ctrl+Q came while busy: close as soon as the phase ends
 
     @property
     def phase(self) -> P:
@@ -71,6 +72,15 @@ class LiveFlow:
         self.state.go(P.ERROR)
         self.view.status(text)
         self.view.buttons("close")
+        if self.quit_pending:
+            self.quit_pending = False
+            self.view.exit()
+
+    def _finish_pending_quit(self) -> None:
+        """Ctrl+Q arrived while the screen was busy: now at Review, do what Close does (clipboard included)."""
+        if self.quit_pending and self.state.is_in(P.REVIEW):
+            self.quit_pending = False
+            self._choose("close")
 
     # ------------------------------------------------------------ ready (loop)
     def _to_ready(self, message: str = "Ready") -> None:
@@ -177,6 +187,7 @@ class LiveFlow:
             failed = session.result.status if session.result and session.result.status.startswith("FAILED") else ""
             self.view.status(f"Recording failed, nothing heard: {failed} (the audio is kept)" if failed else "No speech heard.")
             self.view.buttons(*again, "close")
+            self._finish_pending_quit()
             return
         self.view.write_log(text)
         self.claude_default, self.claude_pane, self.claude_panes, notice = tmuxsend.choose_target()
@@ -186,6 +197,7 @@ class LiveFlow:
         self.view.set_project(self.claude_default or "")
         self.state.go(P.REVIEW)
         self.view.buttons(*self._review_buttons())
+        self._finish_pending_quit()
 
     def _review_buttons(self) -> tuple[str, ...]:
         return ("copy", "append", "send", *(() if self.popup else ("new",)), "close")
@@ -225,6 +237,18 @@ class LiveFlow:
         elif self.state.is_in(P.READY, P.ERROR):
             self.view.exit()
 
+    def on_quit(self) -> None:                         # Ctrl+Q: like Close; while recording it is Stop then Close, in a busy phase it waits, then closes
+        if self.state.is_in(P.PICKING, P.CLEANING, P.STOPPING):
+            self.quit_pending = True
+            self.view.status("Busy, finishing… (closing when done)")
+        elif self.state.is_in(P.RECORDING):
+            self.quit_pending = True                   # Stop, then Close: the take is transcribed and delivered, never dropped
+            self.on_stop()
+        elif self.state.is_in(P.STARTING):
+            self.view.exit()                           # nothing is recording yet
+        else:
+            self.on_close()
+
     def on_stop_it(self) -> None:
         self._stop_it()
 
@@ -243,6 +267,8 @@ class LiveFlow:
             self.state.go(P.REVIEW)
             if name:
                 self._choose(choice, name)
+            else:
+                self._finish_pending_quit()
 
         self.view.pick_session(sorted(self.claude_panes), picked)
 

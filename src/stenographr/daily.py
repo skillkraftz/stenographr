@@ -4,13 +4,15 @@
   <text>
   end: 2026-11-09 10:00:42 · 42s · ok
 
-Append only. Clip/other pointer lines live in the same file (written by `clip`); sessions never touch them, and
+Append only (each write opens the file for append and closes it; all writers share one lock). Clip/other pointer lines live in the same file (written by `clip`); sessions never touch them, and
 a pointer line that lands inside an open block does not end it (see parse_sessions). Every line is ONE write() call
 (append_line), so lines from different writers never get mixed inside a line.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import fcntl
 import os
 import re
 from dataclasses import dataclass
@@ -33,24 +35,41 @@ def fmt_dur(seconds: float) -> str:
     return f"{m}m{sec:02d}s" if m else f"{sec}s"
 
 
-def append_line(path: Path, text: str) -> None:
-    """Append `text` (one or more whole lines) with a single write() on an O_APPEND file."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+@contextlib.contextmanager
+def _locked(path: Path):
+    """Exclusive lock (flock on the folder) shared by every writer of the daily files, in any process, so a
+    replace never loses an append that lands between its read and its rename."""
+    fd = os.open(path.parent, os.O_RDONLY)
     try:
-        data = text.encode("utf-8")
-        if os.write(fd, data) != len(data):
-            raise OSError("short write")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
     finally:
-        os.close(fd)
+        os.close(fd)                                   # closing drops the lock
+
+
+def append_line(path: Path, text: str) -> None:
+    """Append `text` (one or more whole lines): the file is opened for append, written once, closed (no handle is
+    kept between writes), under the writers' lock."""
+    with _locked(path):
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            data = text.encode("utf-8")
+            if os.write(fd, data) != len(data):
+                raise OSError("short write")
+        finally:
+            os.close(fd)
 
 
 def replace_failed_block(path: Path, mode: str, audio: str, text: str) -> bool:
     """Swap the FAILED block of `mode` for `audio` (the last one, if several) for `text`, a whole block. False
-    (nothing written) if there is none. Written in place, not renamed over, so a writer that has the file open
-    keeps appending to the same file."""
+    (nothing written) if there is none. The new file is written beside the old one, fsynced and renamed over it
+    (`os.replace`), under the appenders' lock: a crash leaves the original whole, and no append is lost."""
     try:
-        with open(path, "r+", encoding="utf-8") as f:
-            lines = f.read().splitlines(keepends=True)
+        with _locked(path):
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            except FileNotFoundError:
+                return False
             for i in range(len(lines) - 1, -1, -1):
                 m = _START.match(lines[i].rstrip("\n"))
                 if not (m and m.group(2) == mode and m.group(4) == audio):
@@ -59,13 +78,32 @@ def replace_failed_block(path: Path, mode: str, audio: str, text: str) -> bool:
                 if j is None or not lines[j].startswith("end: ") or not _END.match(lines[j].rstrip("\n")).group(1).startswith("FAILED"):
                     continue
                 lines[i:j + 1] = [text]
-                f.seek(0)
-                f.write("".join(lines))
-                f.truncate()
+                _write_atomic(path, "".join(lines))
                 return True
     except FileNotFoundError:
         return False
     return False
+
+
+def _write_atomic(path: Path, content: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "wb") as f:
+            f.write(content.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    dfd = os.open(path.parent, os.O_RDONLY)            # make the rename itself durable
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
 
 
 def daily_path(archive: Path, day: dt.datetime) -> Path:
