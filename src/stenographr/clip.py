@@ -106,14 +106,34 @@ def write_exclusive(path: Path, text: str) -> None:
         f.write(text)
 
 
+_MEDIA = {".mp4", ".mov", ".mkv", ".m4v", ".webm", ".avi", ".3gp", ".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"}
+
+
+def shares_stem(video: Path) -> bool:
+    """True when another media file with the same stem sits next to `video` (a.mp4 and a.mov)."""
+    try:
+        return any(p.stem == video.stem and p.suffix.lower() in _MEDIA and p.name != video.name
+                   for p in video.absolute().parent.iterdir())
+    except OSError:
+        return False
+
+
+def stem_of(video: Path) -> str:
+    """The name a transcript is built from: the stem, or `<stem>.<ext>` when a same-stem sibling exists, so
+    a.mp4 and a.mov never collide (and neither is refused as 'already transcribed')."""
+    return f"{video.stem}{video.suffix.lower()}" if shares_stem(video) else video.stem
+
+
 def archive_rel(video: Path, start: dt.datetime, how: str) -> str:
     """Archive path of the transcript, relative to the archive root; both folders are flat.
       Samsung name: clips/clip-<recording start><suffix>.txt, suffix = whatever follows the timestamp
                     (so 20251127_155055_001 stays distinct from 20251127_155055)
-      anything else: other/<YYYY-MM-DD of the recording start>-<stem>.txt"""
+      anything else: other/<YYYY-MM-DD of the recording start>-<stem>.txt
+      A same-stem sibling (a.mp4 next to a.mov) adds its extension: other/<date>-a.mov.txt"""
+    ext = video.suffix.lower() if shares_stem(video) else ""
     if how == "file name":
-        return f"clips/clip-{start:%Y-%m-%d-%H%M%S}{video.stem[15:]}.txt"
-    return f"other/{start:%Y-%m-%d}-{video.stem}.txt"
+        return f"clips/clip-{start:%Y-%m-%d-%H%M%S}{video.stem[15:]}{ext}.txt"
+    return f"other/{start:%Y-%m-%d}-{video.stem}{ext}.txt"
 
 
 def manifest_line(now: dt.datetime, kind_: str, stem: str, tail: str) -> str:

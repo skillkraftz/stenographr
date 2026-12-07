@@ -83,4 +83,24 @@ check "notes with a failing encoder: sentences still printed and filed, exit 0, 
 unset FAKE_FF_ENC_FAIL FAKE_FF_ENC_LOG
 
 
+echo "== setup failures: no stray recorder, one-line runtime-dir error"
+dfresh; rm -f "$W/pw.log"
+lpy > "$W/setup.out" 2>&1 <<EOF
+$LPRE
+from stenographr import dictate, daily
+def boom(*a, **k): raise RuntimeError("session block failed")
+daily.Session = boom
+try:
+    dictate._live(cfg, log, "cpu", "notes", "notes", "x", [], lambda t: None, signals=False)
+except RuntimeError as e:
+    print("RAISED:", e)
+EOF
+check "setup fails after pw-record started: the error propagates" 'grep -qx "RAISED: session block failed" "$W/setup.out"'
+check "pw-record was started, and is stopped again (no stray recorder)" '[[ -s $W/pw.log ]] && ! pgrep -f "$FB/pw-record" >/dev/null'
+dfresh; : > "$W/notafolder"; rm -f "$W/pw.log"
+( cd "$W" && XDG_RUNTIME_DIR=$W/notafolder steno notes > "$W/o" 2> "$W/e" ); echo $? > "$W/rc"
+check "runtime dir unusable (notes): exit 1, ONE line, no traceback, nothing recorded" '[[ $(cat "$W/rc") == 1 && $(grep -c . "$W/e") == 1 ]] && grep -q "^stenographr: cannot create the runtime folder .*notafolder/stenographr" "$W/e" && ! grep -q Traceback "$W/e" && [[ ! -e $W/pw.log ]]'
+XDG_RUNTIME_DIR=$W/notafolder steno live --popup --headless --device cpu > "$W/o" 2> "$W/e"; echo $? > "$W/rc"
+check "runtime dir unusable (live): exit 1, one line, no traceback" '[[ $(cat "$W/rc") == 1 && $(grep -c . "$W/e") == 1 ]] && ! grep -q Traceback "$W/e"'
+
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

@@ -19,7 +19,7 @@ def _q(path) -> str:
 
 
 def _targets(video: Path, out_dir: Path, start: dt.datetime, how: str, cfg) -> list[Path]:
-    return [out_dir / f"{video.stem}.txt", cfg.archive / clipmod.archive_rel(video, start, how)]
+    return [out_dir / f"{clipmod.stem_of(video)}.txt", cfg.archive / clipmod.archive_rel(video, start, how)]
 
 
 def _manifest(cfg, log: Log, video: Path, result: str) -> None:
@@ -138,12 +138,20 @@ def cmd_live(args) -> int:
         return popup.toggle(cfg, log, args.config)
     if not _archive_ok(cfg):
         return 1
+    problem = dictate.state_dir_problem()
+    if problem:
+        print(f"stenographr: {problem}", file=sys.stderr)
+        return 1
     return livemod.run(cfg, log, args.device or _dictation_device(cfg), popup=args.popup, headless=args.headless)
 
 
 def cmd_notes(args) -> int:
     cfg, log = _cfg_log(args)
     if not _archive_ok(cfg):
+        return 1
+    problem = dictate.state_dir_problem()
+    if problem:
+        print(f"stenographr: {problem}", file=sys.stderr)
         return 1
     return dictate.notes(cfg, log, args.device or _dictation_device(cfg))
 

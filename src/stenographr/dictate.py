@@ -43,6 +43,18 @@ def _state_dir() -> Path:
     return Path(base) / "stenographr"
 
 
+def state_dir_problem() -> str | None:
+    """Create the runtime folder; one line saying why not (unwritable $XDG_RUNTIME_DIR, ...), or None."""
+    d = _state_dir()
+    try:
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not os.access(d, os.W_OK | os.X_OK):
+            return f"cannot write to the runtime folder {d} (permission denied); set XDG_RUNTIME_DIR to a writable folder"
+    except OSError as e:
+        return f"cannot create the runtime folder {d}: {e.strerror or e}; set XDG_RUNTIME_DIR to a writable folder"
+    return None
+
+
 @dataclass
 class LiveResult:
     status: str                                # ok / ok (no speech) / ok (audio FAILED...) / FAILED: ...; before delivery
@@ -53,6 +65,18 @@ class LiveResult:
     saved: bool = True
     pcm: "np.ndarray | None" = None            # the whole session at 16 kHz (only when asked): input of the clean pass
     engines: "Engines | None" = None
+
+
+def _stop_recorder(proc) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def _live(cfg, log: Log, requested: str, name: str, mode: str, where: str, targets, on_sentence,
@@ -80,37 +104,45 @@ def _live(cfg, log: Log, requested: str, name: str, mode: str, where: str, targe
         for sig in (signal.SIGINT, signal.SIGTERM):      # also overrides SIGINT=ignored (background jobs)
             signal.signal(sig, lambda *_: stop.set())
 
-    _state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+    problem = state_dir_problem()
+    if problem:
+        raise OSError(problem)
     enc = audiomod.Encoder(audiomod.pick_path(cfg.archive, t0, mode), log, name)
     audio_ptr = f"audio/{enc.path.name}" if enc.ok else "audio: none"
     err = tempfile.TemporaryFile()                       # pw-record's stderr: no file on disk; goes to steno.log below
     proc = subprocess.Popen(recorder_cmd(cfg.mic, "-"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=err, start_new_session=True)
-    q: queue.Queue = queue.Queue()
+    try:
+        q: queue.Queue = queue.Queue()
 
-    def pump():
-        """The only writer of the encoder: everything the recorder sends reaches the .opus, whatever the model does.
-        The mono 48 kHz frames go on to the loop through `q`."""
-        fd, rest = proc.stdout.fileno(), b""
-        while True:
-            try:
-                b = os.read(fd, 65536)
-            except OSError:
-                b = b""
-            if not b:
-                q.put(None)
-                return
-            rest += b
-            k = len(rest) // 8 * 8                       # whole stereo float32 frames only
-            data, rest = rest[:k], rest[k:]
-            mono = channel_of(data, cfg.channel)         # 48 kHz, the voice channel
-            enc.write(mono.tobytes())
-            q.put(mono)
+        def pump():
+            """The only writer of the encoder: everything the recorder sends reaches the .opus, whatever the model does.
+            The mono 48 kHz frames go on to the loop through `q`."""
+            fd, rest = proc.stdout.fileno(), b""
+            while True:
+                try:
+                    b = os.read(fd, 65536)
+                except OSError:
+                    b = b""
+                if not b:
+                    q.put(None)
+                    return
+                rest += b
+                k = len(rest) // 8 * 8                       # whole stereo float32 frames only
+                data, rest = rest[:k], rest[k:]
+                mono = channel_of(data, cfg.channel)         # 48 kHz, the voice channel
+                enc.write(mono.tobytes())
+                q.put(mono)
 
-    pump_thread = threading.Thread(target=pump, daemon=True)
-    pump_thread.start()
-    sess = daily.Session(log, name, targets, t0, mode, where, audio_ptr)
-    log.info(name, f"start: {where}, mic {cfg.mic} channel {cfg.channel}, {audio_ptr}")
+        pump_thread = threading.Thread(target=pump, daemon=True)
+        pump_thread.start()
+        sess = daily.Session(log, name, targets, t0, mode, where, audio_ptr)
+        log.info(name, f"start: {where}, mic {cfg.mic} channel {cfg.channel}, {audio_ptr}")
+    except BaseException:                                # setup failed after the recorder started: never leave pw-record running
+        _stop_recorder(proc)
+        err.close()
+        enc.close()
+        raise
 
     texts: list[str] = []
     pcm: list = []
@@ -178,14 +210,7 @@ def _live(cfg, log: Log, requested: str, name: str, mode: str, where: str, targe
         log.error(name, f"{type(e).__name__}: {e}")
         status = daily.failed("engine failed" if stream is None else "transcription error")
     finally:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except OSError:
-            pass
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop_recorder(proc)
         pump_thread.join(timeout=5)                      # everything the recorder sent is in the encoder before it closes
         try:
             err.seek(0)

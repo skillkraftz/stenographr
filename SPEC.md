@@ -44,6 +44,8 @@ Obsidian).
     `clips/clip-YYYY-MM-DD-HHMMSS<suffix>.txt`, where `<suffix>` is whatever follows the timestamp in the
     stem, as is (`20251127_155055_001.mp4` -> `clip-2025-11-27-155055_001.txt`).
   - Anything else: `other/YYYY-MM-DD-<stem>.txt`. The date is the recording start.
+  - Same stem, different extension (`a.mp4` next to `a.mov`): the extension is added, to the archive copy and the `--out` copy alike (`other/YYYY-MM-DD-a.mov.txt`, `a.mov.txt`), so neither is refused as already transcribed. A lone file keeps the plain name.
+  - `notes` and `live` need a writable runtime folder (`$XDG_RUNTIME_DIR/stenographr`); if not, one line on stderr, exit 1, nothing recorded.
   The recording start is the Samsung file name, else `--recorded-at`, else the file's mtime.
 - A video with no audio stream gets a normal transcript whose body is `(no audio)`, so callers never
   retry it. One with audio but no speech gets the header and no lines.
