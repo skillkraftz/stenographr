@@ -103,6 +103,12 @@ h2{font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mu
 .chip.blue{background:#2f6fd6;color:#fff}
 .chip.ok{background:var(--ok);color:#fff}
 .text{margin-top:.3rem;overflow-wrap:break-word;white-space:pre-wrap;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+.text.clamp{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.more{background:none;border:0;color:var(--fg);font:inherit;font-size:.95rem;font-weight:600;text-decoration:underline;min-height:44px;padding:0 .2rem;touch-action:manipulation}
+.tbtn{background:none;border:0;color:var(--mut);font:inherit;font-size:.92rem;min-height:44px;padding:0;text-align:left;touch-action:manipulation;overflow-wrap:break-word;min-width:0;max-width:100%}
+.tbtn.ttl{color:var(--fg);font-weight:700}
+.tedit{margin:.3rem 0 0}
+.tedit .acts{margin-top:.4rem}
 .acts{display:flex;gap:.5rem;margin-top:.6rem;align-items:stretch}
 .acts button,.fix{min-height:44px;padding:.5rem .9rem;border-radius:.6rem;font:inherit;font-size:1rem;font-weight:600;touch-action:manipulation;line-height:1.2}
 .copy{flex:0 0 auto;min-width:5.5rem;background:transparent;color:var(--fg);border:1.5px solid var(--mut)}
@@ -215,7 +221,7 @@ async function start(){
     return;
   }
   t0 = Date.now();
-  hideBanner(); btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); showBanner('● Recording', ' Keep this screen open. Tap Stop when done.', 'rec-on'); say('');
+  hideBanner(); btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); showBanner('● Recording', ' · Keep this screen open. Tap Stop when done.', 'rec-on'); say('');
   tick = setInterval(() => timeEl.textContent = fmt((Date.now() - t0)/1000), 250);
   await getWake();
 }
@@ -274,7 +280,8 @@ function render(force){
   if (OFFSET && pending.size) rows.push('<div class="note"><div class="hint">' + pending.size + (pending.size > 1 ? ' recordings are' : ' recording is') + ' waiting to upload. They show under Today.</div></div>');
   for (const n of pending.values()){
     if (OFFSET) break;
-    const [label, cls] = LABEL[n.state] || [n.state, ''];
+    let [label, cls] = LABEL[n.state] || [n.state, ''];
+    if (n.recovered && n.state !== 'rejected'){ label = 'Uploading recovered recording…'; cls = 'blue'; }
     const rej = n.state === 'rejected';
     if (n.state === 'recovered'){
       rows.push(`<div class="note"><div class="meta"><span>${fmt(n.seconds)}</span><span class="chip amber">Interrupted recording</span>${n.title ? '<b class="ttl">' + esc(n.title) + '</b>' : ''}</div><div class="hint">This recording was cut off (the page was closed or reloaded). Upload what was saved?</div><div class="acts"><button type="button" class="fix" data-act="drop" data-id="${esc(n.id)}">${dropLabel(n.id)}</button><button type="button" class="fix go" data-act="upload" data-id="${esc(n.id)}">Upload</button></div></div>`);
@@ -284,26 +291,58 @@ function render(force){
       ${n.title ? '<b class="ttl">' + esc(n.title) + '</b>' : ''}</div>${rej ? '<div class="hint">Not uploaded: ' + esc(n.err) + '</div><div class="acts"><button type="button" class="fix" data-act="discard" data-id="' + esc(n.id) + '">' + dropLabel(n.id) + '</button><button type="button" class="fix go" data-act="again" data-id="' + esc(n.id) + '">Try again</button></div>' : ''}</div>`);
   }
   for (const n of server.slice().reverse()){
-    const st = n.status === 'done' ? '' : n.status === 'failed' ? 'Transcription failed' : n.status === 'working' ? 'Transcribing…' : 'In the queue';
+    const stuck = n.status === 'working' && n.stuck;
+    const st = n.status === 'done' ? '' : n.status === 'failed' ? 'Transcription failed' : stuck ? 'Still working…' : n.status === 'working' ? 'Transcribing…' : 'In the queue';
     const did = copied.get(n.id) > Date.now();
     const dl = n.delivery === 'not_delivered' ? '<span class="chip red">Not delivered</span>' : n.delivery === 'retrying' ? '<span class="chip amber">Delivery will be retried</span>'
              : n.delivery === 'pending' && n.status === 'done' ? '<span class="chip">Delivering…</span>' : '';
-    rows.push(`<div class="note"><div class="meta"><span>${esc(n.time)}</span>${n.title && n.title !== 'unknown' ? '<b class="ttl">' + esc(n.title) + '</b>' : ''}
-      ${st ? '<span class="chip ' + (n.status === 'failed' ? 'red' : '') + '">' + st + '</span>' : ''}${dl}</div>${n.status === 'failed' ? failedRow(n) : n.status === 'done' && !n.text ? '<div class="hint">No speech was found in this recording.</div>' : ''}${n.text ? '<div class="text" id="t-' + esc(n.id) + '">' + esc(n.text) + '</div><div class="acts"><button type="button" class="copy' + (did ? ' did' : '') + '" data-id="' + esc(n.id) + '">' + (did ? 'Copied' : 'Copy') + '</button>' + sendRow(n, n.delivery === 'not_delivered') + '</div>' : ''}</div>`);
+    rows.push(`<div class="note"><div class="meta"><span>${esc(n.time)}</span>${titleBit(n)}
+      ${st ? '<span class="chip ' + (n.status === 'failed' ? 'red' : stuck ? 'amber' : '') + '">' + st + '</span>' : ''}${dl}</div>${titleEdit(n)}${stuck ? failedRow(n, true) : n.status === 'failed' ? failedRow(n) : n.status === 'done' && !n.text ? '<div class="hint">No speech was found in this recording.</div>' : ''}${n.text ? '<div class="text' + (longText(n) && !open.has(n.id) ? ' clamp' : '') + '" id="t-' + esc(n.id) + '">' + esc(n.text) + '</div>' + (longText(n) ? '<button type="button" class="more" data-act="more" data-id="' + esc(n.id) + '">' + (open.has(n.id) ? 'Show less' : 'Show all') + '</button>' : '') + '<div class="acts"><button type="button" class="copy' + (did ? ' did' : '') + '" data-id="' + esc(n.id) + '">' + (did ? 'Copied' : 'Copy') + '</button>' + sendRow(n, n.delivery === 'not_delivered') + '</div>' : ''}</div>`);
   }
   const html = rows.join('') || '<div class="note empty">' + (OFFSET ? 'Nothing yesterday.' : 'Nothing yet. Tap Record and talk.') + '</div>';
   if (html === lastHtml) return;
   const sel = window.getSelection();                    // do not rebuild the list under a text selection the user is making
   if (!force && sel && !sel.isCollapsed && listEl.contains(sel.anchorNode)) return;
-  lastHtml = html; listEl.innerHTML = html;
+  if (!force && document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('tin')) return;   // typing a title
+  lastHtml = html; listEl.innerHTML = html; fitText();
+}
+const retried = new Map();                               // note id -> when the server accepted "Transcribe again": a poll answer that started before that is old news
+function fitText(){                                      // a "Show all" that would show nothing more is hidden
+  if (!listEl.querySelectorAll) return;
+  for (const t of listEl.querySelectorAll('.text.clamp')){
+    const b = t.nextElementSibling;
+    if (b && b.classList.contains('more') && t.scrollHeight <= t.clientHeight + 1) b.hidden = true;
+  }
 }
 const dropArmed = new Map();                             // pending id -> until when "Discard" is armed: a recording is only deleted by a second tap
 const dropLabel = id => dropArmed.get(id) > Date.now() ? 'Tap again to delete' : 'Discard';
 const sendUi = new Map();                               // note id -> {armed: until, msg, err, busy}
 function sentTo(s){ const m = /^task:(\d+)$/.exec(s.to || ''); return m ? 'comment on #' + m[1] : 'to the manager'; }
-function failedRow(n){
+const open = new Set();                                  // note ids whose long text is shown in full
+const longText = n => String(n.text).length > 200;       // a note this long shows about 6 lines and "Show all"
+const titleUi = new Map();                               // note id -> {val, busy, msg}: the title being edited
+function titleBit(n){
+  const has = n.title && n.title !== 'unknown';
+  return '<button type="button" class="tbtn' + (has ? ' ttl' : '') + '" data-act="tedit" data-id="' + esc(n.id) + '">' + (has ? esc(n.title) + ' ✎' : '+ Title') + '</button>';
+}
+function titleEdit(n){
+  const u = titleUi.get(n.id); if (!u) return '';
+  return '<div class="tedit"><input class="tin" data-id="' + esc(n.id) + '" type="text" maxlength="80" value="' + esc(u.val) + '" placeholder="Title" autocomplete="off"' + (u.busy ? ' disabled' : '') + '>'
+    + (u.msg ? '<div class="hint">' + esc(u.msg) + '</div>' : '') + '<div class="acts"><button type="button" class="fix" data-act="tcancel" data-id="' + esc(n.id) + '">Cancel</button><button type="button" class="fix go" data-act="tsave" data-id="' + esc(n.id) + '"' + (u.busy ? ' disabled' : '') + '>' + (u.busy ? 'Saving…' : 'Save') + '</button></div></div>';
+}
+async function saveTitle(id){
+  const u = titleUi.get(id); if (!u || u.busy) return;
+  u.busy = true; u.msg = ''; render(true);
+  try {
+    const r = await fetch('/api/notes/' + encodeURIComponent(id) + '/title', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title: u.val.trim()})});
+    if (r.ok){ const j = await r.json().catch(() => ({})), n = server.find(x => x.id === id); if (n) n.title = j.title === undefined ? u.val.trim() : j.title; titleUi.delete(id); render(true); return; }
+    const j = await r.json().catch(() => ({})); u.msg = 'Could not save: ' + (j.error || 'error ' + r.status);
+  } catch (e) { u.msg = 'Server not reachable. Try again.'; }
+  u.busy = false; render(true);
+}
+function failedRow(n, stuck){
   const u = sendUi.get('r' + n.id) || {};
-  return '<div class="hint">' + (u.msg ? esc(u.msg) : 'The recording is safe on the computer. Tap Transcribe again.') + '</div><div class="acts"><button type="button" class="fix go" data-act="retry" data-id="' + esc(n.id) + '"' + (u.busy ? ' disabled' : '') + '>' + (u.busy ? 'Asking…' : 'Transcribe again') + '</button></div>';
+  return '<div class="hint">' + (u.msg ? esc(u.msg) : stuck ? 'This is taking longer than usual. The recording is safe on the computer. Tap Transcribe again.' : 'The recording is safe on the computer. Tap Transcribe again.') + '</div><div class="acts"><button type="button" class="fix go" data-act="retry" data-id="' + esc(n.id) + '"' + (u.busy ? ' disabled' : '') + '>' + (u.busy ? 'Asking…' : stuck ? 'Still working… (Transcribe again)' : 'Transcribe again') + '</button></div>';
 }
 async function retryNote(id){
   const u = sendUi.get('r' + id) || {}; sendUi.set('r' + id, u);
@@ -311,7 +350,7 @@ async function retryNote(id){
   u.busy = true; u.msg = ''; render();
   try {
     const r = await fetch('/api/notes/' + encodeURIComponent(id) + '/retry', {method: 'POST'});
-    if (r.ok){ const n = server.find(x => x.id === id); if (n) n.status = 'queued'; u.msg = ''; poll(); }
+    if (r.ok){ retried.set(id, Date.now()); const n = server.find(x => x.id === id); if (n){ n.status = 'queued'; n.stuck = false; } u.msg = ''; poll(); }
     else { const j = await r.json().catch(() => ({})); u.msg = 'Could not start: ' + (j.error || 'error ' + r.status); }
   } catch (e) { u.msg = 'Server not reachable. Try again.'; }
   u.busy = false; render();
@@ -368,20 +407,33 @@ listEl.addEventListener('click', e => {
   const id = b.dataset.id, act = b.dataset.act;
   if ((act === 'discard' || act === 'drop') && !(dropArmed.get(id) > Date.now())){ dropArmed.set(id, Date.now() + 4000); render(); setTimeout(render, 4050); return; }
   if (act === 'retry') retryNote(id);
+  else if (act === 'more'){ if (open.has(id)) open.delete(id); else open.add(id); render(true); }
+  else if (act === 'tedit'){ const n = server.find(x => x.id === id); titleUi.set(id, {val: n && n.title && n.title !== 'unknown' ? n.title : ''}); render(true); const i = listEl.querySelector && listEl.querySelector('.tin'); if (i) i.focus(); }
+  else if (act === 'tcancel'){ titleUi.delete(id); render(true); }
+  else if (act === 'tsave') saveTitle(id);
   else if (act === 'discard'){ pending.delete(id); idb('readwrite', s => s.delete(id)); render(); }
   else if (act === 'drop'){ const n = pending.get(id); pending.delete(id); if (n) idb('readwrite', s => s.delete(IDBKeyRange.bound(n.rid + ':', n.rid + ':\uffff')), 'chunks'); render(); }
   else if (act === 'upload'){ const n = pending.get(id); if (n) keepRecovered(n); }
   else if (act === 'again'){ const n = pending.get(id); if (n){ n.state = 'waiting'; n.err = ''; upload(n); } }
 });
+listEl.addEventListener('input', e => { const t = e.target, u = t && t.dataset && titleUi.get(t.dataset.id); if (u) u.val = t.value; });
+listEl.addEventListener('keydown', e => { const t = e.target; if (t && t.classList && t.classList.contains && t.classList.contains('tin') && e.key === 'Enter') saveTitle(t.dataset.id); });
 let polling = null, pollRun = 0, offline = false;
 async function poll(){
   if (STATE) return;
   clearTimeout(polling);
-  const mine = ++pollRun;                               // several polls can be in flight (upload done, page back, timer): only the newest one counts and re-arms the timer
+  const started = Date.now(), mine = ++pollRun;                               // several polls can be in flight (upload done, page back, timer): only the newest one counts and re-arms the timer
   let list = null;
   try { const r = await fetch('/api/notes' + (OFFSET ? '?day=yesterday' : '')); if (r.ok) list = await r.json(); } catch (e) {}
   if (mine !== pollRun) return;
-  if (list) server = list;
+  if (list){
+    for (const n of list){                              // an answer that left before the retry still says failed (or stuck): not true any more
+      const at = retried.get(n.id); if (at === undefined) continue;
+      if ((n.status === 'failed' || n.stuck) && started <= at){ n.status = 'queued'; n.stuck = false; }
+      else if (n.status !== 'failed') retried.delete(n.id);
+    }
+    server = list;
+  }
   if (!list && !offline){ offline = true; say('Cannot reach the computer (check Tailscale or Wi-Fi). The list below may be out of date. New recordings wait on this phone.', true); }
   else if (list && offline){ offline = false; say(''); }
   render();
@@ -395,7 +447,7 @@ document.addEventListener('visibilitychange', () => {   // a phone throttles tim
   for (const n of pending.values()) if (n.state === 'retrying') upload(n);
   poll();
 });
-window.addEventListener('online', () => { for (const n of pending.values()) if (n.state === 'retrying') upload(n); });
+window.addEventListener('online', () => { for (const n of pending.values()) if (n.state === 'retrying') upload(n); recoverUpload(); });
 // ---- a recording that was cut off (reload, kill, phone call): its chunks are still in IndexedDB; the user decides
 async function recover(){
   const rows = await idb('readonly', s => s.getAll(), 'chunks') || [], by = new Map();
@@ -407,10 +459,15 @@ async function recover(){
     pending.set(id, {id, rid: r, blob: new Blob(cs.map(c => c.blob), {type}), type, title: ([...cs].reverse().find(c => c.title) || {}).title || '', seconds: Math.max(1, (cs[cs.length-1].at - cs[0].t0) / 1000), state: 'recovered'});
   }
   render();
+  recoverUpload();
 }
-async function keepRecovered(n){                         // the user said upload: into 'pending' first, then the chunks go
+function recoverUpload(){                                // online: no need to ask, the recording is there to be kept. Offline: the button stays
+  if (navigator.onLine === false) return;
+  for (const n of [...pending.values()]) if (n.state === 'recovered') keepRecovered(n);
+}
+async function keepRecovered(n){                         // upload what was saved: into 'pending' first, then the chunks go
   if (n.state !== 'recovered') return;                  // a second tap while the first is saving
-  n.state = 'waiting'; render();
+  n.state = 'waiting'; n.recovered = true; render();
   await idb('readwrite', s => s.put({id: n.id, blob: n.blob, type: n.type, title: n.title, seconds: n.seconds}));
   await idb('readwrite', s => s.delete(IDBKeyRange.bound(n.rid + ':', n.rid + ':\uffff')), 'chunks');
   upload(n);
@@ -420,13 +477,16 @@ const STATE = new URLSearchParams(location.search).get('state') || '';
 function demoState(){
   const top = server.slice().reverse().find(n => n.text);       // the newest note with text: the one at the top of the list
   if (STATE === 'empty') server = [];
-  if (STATE === 'recording'){ btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); timeEl.textContent = '0:42'; showBanner('● Recording', ' Keep this screen open. Tap Stop when done.', 'rec-on'); }
+  if (STATE === 'recording'){ btn.textContent = 'Stop'; btn.classList.add('on'); timeEl.classList.add('on'); timeEl.textContent = '0:42'; showBanner('● Recording', ' · Keep this screen open. Tap Stop when done.', 'rec-on'); }
   if (STATE === 'mic-error'){ server = []; showBanner('Microphone is blocked', 'Settings → Site → Microphone → Allow. Then tap Record again.'); }
   if (STATE === 'pending'){
     [['waiting', 12], ['uploading', 31], ['retrying', 95], ['rejected', 4000]].forEach(([state, s], i) =>
       pending.set('p' + i, {id: 'p' + i, seconds: s, state, title: i % 2 ? '' : 'Voice memo ' + (i + 1), err: 'too large (max 200 MB)'}));
   }
   if (STATE === 'recovered') pending.set('rv', {id: 'rv', rid: 'x', seconds: 154, state: 'recovered', title: 'Garden plan'});
+  if (STATE === 'recovering') pending.set('rv', {id: 'rv', rid: 'x', seconds: 154, state: 'uploading', recovered: true, title: 'Garden plan'});
+  if (STATE === 'rename' && top){ titleUi.set(top.id, {val: top.title}); }
+  if (STATE === 'rename-new'){ const t = server.find(n => n.text && !n.title); if (t) titleUi.set(t.id, {val: ''}); }
   if (STATE === 'banner-stopped') showBanner('Recording stopped (UnknownError)', ' What was recorded so far is saved and uploading.');
   if (STATE === 'sending' && top) sendUi.set(top.id, {busy: true});
   if (STATE === 'send-error' && top) sendUi.set(top.id, {err: true, msg: 'dashbeam not reachable'});

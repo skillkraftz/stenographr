@@ -29,7 +29,7 @@ async function run(hooks, media, testCode){
     document: {getElementById: id => els[id] || (els[id] = el(hooks)), addEventListener(n, f){ (hooks.doc = hooks.doc || {})[n] = f; }, hidden: false,
                createRange: () => ({selectNodeContents(){}}), execCommand: () => true},
     window: {addEventListener(){}, getSelection: () => ({isCollapsed: !hooks.sel, anchorNode: {}, removeAllRanges(){}, addRange(){ hooks.sel = true; }}), MediaRecorder: media.MediaRecorder},
-    navigator: {mediaDevices: media.mediaDevices, wakeLock: {request: async () => { hooks.wakes = (hooks.wakes || 0) + 1; return {release(){}, released: false}; }}},
+    navigator: {mediaDevices: media.mediaDevices, onLine: media.onLine, wakeLock: {request: async () => { hooks.wakes = (hooks.wakes || 0) + 1; return {release(){}, released: false}; }}},
     IDBKeyRange: {bound: (lo, hi) => ({lo, hi})},
     MediaRecorder: media.MediaRecorder,
     location: {search: ''}, URLSearchParams, AbortController, Blob, console, Map, Date, Promise, encodeURIComponent,
@@ -38,7 +38,7 @@ async function run(hooks, media, testCode){
     setInterval: () => 0, clearInterval(){},
   };
   vm.createContext(ctx);
-  hooks.fetch = async () => ({ok: true, json: async () => []});          // the page's own first poll
+  hooks.fetch = hooks.firstFetch || (async () => ({ok: true, json: async () => []}));          // the page's own first poll (and uploads of leftovers)
   const done = vm.runInContext('(async () => {' + script + '\nawait new Promise(r => setImmediate(r)); timers.clear();\n' + testCode + '\n})()', ctx);
   return await done;
 }
@@ -118,13 +118,13 @@ async function run(hooks, media, testCode){
   stores.chunks.set('r1:000001', {k: 'r1:000001', rid: 'r1', type: 'audio/webm', t0: 1000, at: 5000, title: 'Garden plan', blob: new Blob(['bb'])});
   stores.chunks.set('r1:000000', {k: 'r1:000000', rid: 'r1', type: 'audio/webm', t0: 1000, at: 3000, blob: new Blob(['aa'])});
   h = {calls: []};
-  r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores}, `
+  r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores, onLine: false}, `
     hooks.fetch = async (u, o) => { hooks.calls.push([u, o && o.method, o && o.body && o.body.size]); return {ok: true, json: async () => []}; };
     const list = [...pending.values()]; const before = hooks.calls.filter(c => c[1] === 'POST').length;
     const html = listEl.innerHTML;
     await keepRecovered(list[0]); await new Promise(r => setImmediate(r));
     return {n: list.length, title: list[0].title, state: list[0].state, size: list[0].blob.size, secs: list[0].seconds, before, html};`);
-  check('leftover chunks: offered as one interrupted recording (4 bytes, 4 s), not uploaded by itself', r.n === 1 && r.size === 4 && r.secs === 4 && r.before === 0 && /Interrupted recording/.test(r.html) && /data-act="upload"/.test(r.html));
+  check('leftover chunks, offline: offered as one interrupted recording (4 bytes, 4 s) with the Upload button, not uploaded', r.n === 1 && r.size === 4 && r.secs === 4 && r.before === 0 && /Interrupted recording/.test(r.html) && /data-act="upload"/.test(r.html));
   check('leftover chunks: Upload sends the whole recording and clears the chunks', h.calls.some(c => c[1] === 'POST' && c[2] === 4) && stores.chunks.size === 0);
 
   check('leftover chunks: the title typed during the recording is kept', r.title === 'Garden plan' && /Garden plan/.test(r.html));
@@ -158,12 +158,84 @@ async function run(hooks, media, testCode){
   stores = {pending: new Map(), chunks: new Map()};
   stores.chunks.set('r2:000000', {k: 'r2:000000', rid: 'r2', type: 'audio/webm', t0: 1000, at: 3000, blob: new Blob(['aa'])});
   h = {calls: []};
-  r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores}, `
+  r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores, onLine: false}, `
     hooks.fetch = async (u, o) => { hooks.calls.push([u, o && o.method]); return {ok: true, json: async () => []}; };
     const n = [...pending.values()][0];
     const a = keepRecovered(n), b = keepRecovered(n); await Promise.all([a, b]); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
     return hooks.calls.filter(c => c[1] === 'POST').length;`);
   check('Upload tapped twice on an interrupted recording: one upload', r === 1);
+
+
+  const clickOn = (id, act) => `hooks.click({target: {closest: s => s === '.copy' || s === '.send' ? null : {dataset: {id: '${id}', act: '${act}'}}}});`;
+  const settle = `for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));`;
+
+  // 3: an interrupted recording is uploaded by itself when online, with a visible row; the button stays when offline (tests above)
+  stores = {pending: new Map(), chunks: new Map()};
+  stores.chunks.set('r3:000000', {k: 'r3:000000', rid: 'r3', type: 'audio/webm', t0: 1000, at: 3000, title: 'Garden plan', blob: new Blob(['aa'])});
+  h = {calls: [], firstFetch: async (u, o) => { if (o && o.method === 'POST'){ h.calls.push(o.body.size); await new Promise(() => {}); } return {ok: true, json: async () => []}; }};
+  r = await run(h, {mediaDevices: undefined, MediaRecorder: undefined, stores, onLine: true}, `
+    ${settle}
+    return listEl.innerHTML;`);
+  check('online: the leftover recording is uploaded by itself, and the row says "Uploading recovered recording…" (no Upload button)',
+        /Uploading recovered recording/.test(r) && !/data-act="upload"/.test(r) && stores.chunks.size === 0 && h.calls.length === 1);
+
+  // 1: the title can be edited on a saved note
+  h = {calls: []};
+  r = await run(h, none, `
+    server = [{id: 'n-1', status: 'done', time: '07:00', title: '', text: 'hello'}]; render(true);
+    hooks.fetch = async (u, o) => { hooks.calls.push([u, o && o.method, o && o.body]); return {ok: true, json: async () => ({title: 'Shopping'})}; };
+    const before = listEl.innerHTML;
+    ${clickOn('n-1', 'tedit')}
+    const editing = listEl.innerHTML;
+    hooks.input({target: {dataset: {id: 'n-1'}, value: 'Shopping'}});
+    ${clickOn('n-1', 'tsave')}
+    ${settle}
+    return {before, editing, after: listEl.innerHTML, title: server[0].title};`);
+  check('title: a saved note has "+ Title"; tapping it opens an input; Save posts the title to the note and shows it',
+        /\+ Title/.test(r.before) && /class="tin"/.test(r.editing) && h.calls.some(c => c[0] === '/api/notes/n-1/title' && c[1] === 'POST' && c[2] === '{"title":"Shopping"}')
+        && r.title === 'Shopping' && !/class="tin"/.test(r.after) && /Shopping/.test(r.after));
+  r = await run({}, none, `
+    server = [{id: 'n-1', status: 'done', time: '07:00', title: 'Old', text: 'hello'}]; render(true);
+    hooks.fetch = async () => ({ok: false, status: 500, json: async () => ({error: 'could not save the new title'})});
+    ${clickOn('n-1', 'tedit')} ${clickOn('n-1', 'tsave')} ${settle}
+    return {html: listEl.innerHTML, title: server[0].title};`);
+  check('title: a failed save keeps the input and the old title, and says why', /class="tin"/.test(r.html) && /Could not save/.test(r.html) && r.title === 'Old');
+
+  // 2: a note stuck on Transcribing…
+  r = await run({}, none, `
+    server = [{id: 'n-2', status: 'working', stuck: true, time: '07:00', title: '', text: ''}, {id: 'n-3', status: 'working', stuck: false, time: '07:01', title: '', text: ''}]; render(true);
+    return listEl.innerHTML;`);
+  check('a note working for more than 5 minutes: "Still working… (Transcribe again)" with the retry button; a fresh one still says Transcribing…',
+        /Still working… \(Transcribe again\)/.test(r) && /data-act="retry" data-id="n-2"/.test(r) && /Transcribing…/.test(r) && !/data-act="retry" data-id="n-3"/.test(r));
+
+  // 4: after Transcribe again, a poll answer that still says failed does not flip the note back
+  h = {};
+  r = await run(h, none, `
+    server = [{id: 'n-4', status: 'failed', time: '07:00', title: '', text: ''}]; render(true);
+    hooks.fetch = async (u, o) => o && o.method === 'POST' ? {ok: true, json: async () => ({})} : {ok: true, json: async () => [{id: 'n-4', status: 'failed', time: '07:00', title: '', text: ''}]};
+    await retryNote('n-4'); ${settle}
+    return {status: server[0].status, html: listEl.innerHTML};`);
+  check('Transcribe again: a poll answer older than the retry (still failed) is ignored, the note stays in the queue', r.status === 'queued' && /In the queue/.test(r.html) && !/Transcription failed/.test(r.html));
+  r = await run(h, none, `
+    server = [{id: 'n-4', status: 'failed', time: '07:00', title: '', text: ''}]; render(true);
+    hooks.fetch = async (u, o) => o && o.method === 'POST' ? {ok: true, json: async () => ({})} : {ok: true, json: async () => [{id: 'n-4', status: 'queued', time: '07:00', title: '', text: ''}]};
+    await retryNote('n-4'); ${settle}
+    hooks.fetch = async () => ({ok: true, json: async () => [{id: 'n-4', status: 'failed', time: '07:00', title: '', text: ''}]});
+    const t = Date.now(); while (Date.now() === t) {}
+    await poll();
+    return server[0].status;`);
+  check('Transcribe again: a LATER answer that says failed (it failed again) is believed', r === 'failed');
+
+  // 5: long notes collapse, with Show all; the Recording banner has a separator
+  r = await run({}, none, `
+    server = [{id: 'n-5', status: 'done', time: '07:00', title: '', text: 'word '.repeat(80)}, {id: 'n-6', status: 'done', time: '07:01', title: '', text: 'short'}]; render(true);
+    const a = listEl.innerHTML;
+    ${clickOn('n-5', 'more')}
+    return {a, b: listEl.innerHTML};`);
+  check('long note: collapsed (clamp) with "Show all"; a short one is not; tapping Show all shows it in full ("Show less")',
+        (r.a.match(/class="text clamp"/g) || []).length === 1 && (r.a.match(/Show all/g) || []).length === 1 && !/class="text clamp"/.test(r.b) && /Show less/.test(r.b));
+  r = await run({}, {mediaDevices: mic, MediaRecorder: Fake}, `await start(); return banner.innerHTML;`);
+  check('Recording banner: a separator between "Recording" and the instruction', /Recording<\/b> · Keep this screen open/.test(r));
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log('FAIL harness: ' + e.stack); process.exit(1); });

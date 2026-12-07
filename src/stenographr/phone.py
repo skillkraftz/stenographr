@@ -42,6 +42,7 @@ NICE = 10                                                # the transcription wor
 TAGS = ("manager", "task", "idea")
 DASHBEAM_TIMEOUT = 5.0                                   # seconds; dashbeam is on this machine
 DELIVER_TRIES = 3                                        # automatic delivery (X-Deliver): tries, then "not delivered"
+STUCK_SECS = 300.0                                       # a note "working" longer than this is offered "Transcribe again"
 DELIVER_RETRY_SECS = 300.0                               # between tries: 3 tries over ~10 min (env STENO_PHONE_RETRY_SECS, for tests)
 _DELIVER = re.compile(r"^(manager|task:[0-9]{1,9})$")
 _ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -119,6 +120,7 @@ class Store:
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 self.log.error(NAME, f"unreadable note state {f.name}: ignored")
                 continue
+            n.setdefault("status_at", time.time())
             for k, default in (("title", ""), ("seconds", 0), ("text", ""), ("error", "")):
                 if n.get(k) is None:
                     n[k] = default
@@ -140,6 +142,8 @@ class Store:
         with self.lock:
             n = self.notes[nid]
             n.update(kw)
+            if "status" in kw:
+                n["status_at"] = time.time()
             try:
                 self._save(n)
             except OSError as e:
@@ -164,7 +168,8 @@ class Store:
                     start += dt.timedelta(seconds=1)
             tmp.unlink()
             n = {"id": nid, "start": start.isoformat(), "title": title, "seconds": seconds,
-                 "audio": f"audio/{dest.name}", "status": "queued", "text": "", "error": "", "saved": now.isoformat()}
+                 "audio": f"audio/{dest.name}", "status": "queued", "text": "", "error": "", "saved": now.isoformat(),
+                 "status_at": time.time()}
             if deliver:
                 n["deliver"], n["delivery"] = deliver, {"state": "pending", "tries": 0}
             self.notes[nid] = n
@@ -199,7 +204,8 @@ class Store:
         with self.lock:
             rows = [dict(n, saved=saved_at(n)) for n in self.notes.values() if saved_at(n).startswith(day)]
         rows.sort(key=lambda n: n["saved"])
-        return [{"id": n["id"], "time": n["saved"][11:16], "title": n["title"], "status": n["status"],
+        now = time.time()
+        return [{"stuck": n["status"] == "working" and now - n.get("status_at", now) > STUCK_SECS, "id": n["id"], "time": n["saved"][11:16], "title": n["title"], "status": n["status"],
                  "text": n["text"], "error": n["error"], "sent": n.get("sent"), "deliver": n.get("deliver"),
                  "delivery": (n.get("delivery") or {}).get("state", "none")} for n in rows]
 
@@ -329,15 +335,48 @@ class Store:
             if self.q.empty():
                 engines = None                           # burst over: free the model
 
-    def retry(self, nid: str) -> tuple[int, dict]:
-        """Transcribe a failed note again (its audio is kept): back in the queue. (http status, json answer)."""
+    def rename(self, nid: str, title: str) -> tuple[int, dict]:
+        """Change a note's title, also after it was saved: in its state file and, if it has one, in its text file
+        (the file name carries the title, so the file is written under the new name and the old one removed), all under
+        the lock. The daily file's block keeps the title it was written with. (http status, json answer)."""
+        title = " ".join(title.split())[:200]
         with self.lock:
             n = self.notes.get(nid)
             if n is None:
                 return 404, {"error": "unknown note"}
-            if n["status"] != "failed":
-                return 409, {"error": "only a failed note can be transcribed again"}
-            n.update(status="queued", error="", retry=True)
+            old = note_file(self.cfg.archive, n)
+            had_file = old.exists()
+            was = n["title"]
+            n["title"] = title
+            try:
+                if had_file:
+                    new = note_file(self.cfg.archive, n)
+                    if new != old and new.exists():
+                        raise FileExistsError(f"{new.name} exists")
+                    tmp = new.parent / f".{new.name}.tmp"
+                    tmp.write_text(note_text(self.cfg.archive, n), encoding="utf-8")
+                    os.replace(tmp, new)
+                    if new != old:
+                        old.unlink(missing_ok=True)
+                self._save(n)
+            except OSError as e:
+                n["title"] = was
+                self.log.error(nid, f"could not rename the note: {type(e).__name__}: {e}")
+                return 500, {"error": "could not save the new title"}
+        self.log.info(nid, "title changed")
+        return 200, {"id": nid, "title": title}
+
+    def retry(self, nid: str) -> tuple[int, dict]:
+        """Transcribe a failed note again (its audio is kept): back in the queue. A note stuck on "working" for more than
+        STUCK_SECS can be too (the worker died or hangs). (http status, json answer)."""
+        with self.lock:
+            n = self.notes.get(nid)
+            if n is None:
+                return 404, {"error": "unknown note"}
+            stuck = n["status"] == "working" and time.time() - n.get("status_at", time.time()) > STUCK_SECS
+            if n["status"] != "failed" and not stuck:
+                return 409, {"error": "only a failed or stuck note can be transcribed again"}
+            n.update(status="queued", error="", retry=True, status_at=time.time())
             d = n.get("delivery") or {}
             if n.get("deliver") and d.get("state") == "not_delivered" and d.get("why") == "no text to deliver":
                 n["delivery"] = {"state": "pending", "tries": 0}      # it failed before there was anything to deliver: deliver the new text
@@ -474,6 +513,16 @@ def make_handler(store: Store, max_bytes: int, version: str):
             code, obj = store.send_to_manager(nid, tag)
             self._json(code, obj)
 
+        def _set_title(self, nid: str) -> None:
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+                title = json.loads(self.rfile.read(size))["title"] if 0 < size <= 4096 else None
+                if not isinstance(title, str):
+                    raise TypeError
+            except (ValueError, KeyError, TypeError):
+                return self._json(400, {"error": 'expected {"title": "..."}'}, close=True)
+            self._json(*store.rename(nid, title))
+
         def do_POST(self):
             if not self._allowed():
                 return
@@ -481,6 +530,9 @@ def make_handler(store: Store, max_bytes: int, version: str):
             m = re.fullmatch(r"/api/notes/([A-Za-z0-9-]{8,64})/send", path)
             if m:
                 return self._send_note(m.group(1))
+            m = re.fullmatch(r"/api/notes/([A-Za-z0-9-]{8,64})/title", path)
+            if m:
+                return self._set_title(m.group(1))
             m = re.fullmatch(r"/api/notes/([A-Za-z0-9-]{8,64})/retry", path)
             if m:
                 return self._json(*store.retry(m.group(1)))
