@@ -80,7 +80,7 @@ clip: 2026-11-09 08:37:05 · 20261109_083630 → clips/clip-2026-11-09-083630.tx
 ```
 
 `--out DIR`, `--recorded-at "YYYY-MM-DD HH:MM"` and `--device cpu|gpu|auto` are optional. One transcript per video: if it exists the video is
-refused with the `rm` to redo it (exit 1), nothing is overwritten. Two videos with the same name and different extensions (`a.mp4`, `a.mov`) get `a.mp4.txt` / `a.mov.txt`, so neither is refused as already done; a lone file keeps the plain name. A video without audio gets `(no audio)`. The GPU is used only when it is free enough; otherwise CPU.
+refused with the `rm` to redo it (exit 1), nothing is overwritten. Transcripts always carry the video's extension (`a.mp4.txt`, `a.mov.txt`), so `a.mp4` and `a.mov` never collide and adding a sibling later changes nothing; older plain-named transcripts (`a.txt`) are still recognised as already done and never renamed. A video without audio gets `(no audio)`. The GPU is used only when it is free enough; otherwise CPU.
 
 ## srt
 

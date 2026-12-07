@@ -4,9 +4,9 @@
 echo "== device selection"
 fresh; V=$(mkvid 20261108_063820.mp4)
 steno clip "$V" --out "$OUT" >/dev/null
-check "free GPU -> gpu"          '[[ $(dev_of) == "device: gpu ("* ]] && grep -q "(gpu) ·" "$OUT/20261108_063820.txt"'
+check "free GPU -> gpu"          '[[ $(dev_of) == "device: gpu ("* ]] && grep -q "(gpu) ·" "$OUT/20261108_063820.mp4.txt"'
 fresh; FAKE_SMI="1000, 5" steno clip "$V" --out "$OUT" >/dev/null
-check "not enough VRAM -> cpu"   '[[ $(dev_of) == "device: cpu (free VRAM 1000 MiB < needed 2500 MiB)" ]] && grep -q "(cpu) ·" "$OUT/20261108_063820.txt"'
+check "not enough VRAM -> cpu"   '[[ $(dev_of) == "device: cpu (free VRAM 1000 MiB < needed 2500 MiB)" ]] && grep -q "(cpu) ·" "$OUT/20261108_063820.mp4.txt"'
 fresh; FAKE_SMI="3500, 80" steno clip "$V" --out "$OUT" >/dev/null
 check "busy GPU util -> cpu"     '[[ $(dev_of) == "device: cpu (GPU busy: utilization 80%"* ]]'
 fresh; FAKE_SMI="2500, 29" steno clip "$V" --out "$OUT" >/dev/null
@@ -42,8 +42,8 @@ check "file 1 gpu, file 2 cpu"   '[[ $(dev_of 1) == "device: gpu ("* && $(dev_of
 
 echo "== GPU failure falls back to CPU"
 fresh; FAKE_ENGINE_FAIL_GPU=1 steno clip "$V1" --out "$OUT" >/dev/null; echo $? > "$W/rc"
-check "exit 0 and output written"  '[[ $(cat "$W/rc") == 0 && -f $OUT/20261108_063820.txt ]]'
-check "txt says cpu"                'grep -q "^engine: fake (cpu) ·" "$OUT/20261108_063820.txt"'
+check "exit 0 and output written"  '[[ $(cat "$W/rc") == 0 && -f $OUT/20261108_063820.mp4.txt ]]'
+check "txt says cpu"                'grep -q "^engine: fake (cpu) ·" "$OUT/20261108_063820.mp4.txt"'
 check "failure logged as ERROR"    'grep -qE "ERROR 20261108_063820.mp4 GPU run failed, redoing on CPU: RuntimeError: fake CUDA failure" "$LOG"'
 
 

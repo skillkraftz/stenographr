@@ -18,10 +18,10 @@ fresh; mkdir -p "$A"; : > "$A/clips"                        # a FILE where the a
 V1=$(mkvid 20261108_063820.mp4); V2=$(mkvid camera-clip.mp4)
 steno clip "$V1" "$V2" --out "$OUT" --device cpu >/dev/null 2>"$W/clip.err"; echo $? > "$W/rc"
 DY=$A/steno-$(date +%F).txt
-check "second write fails: exit 1, the first .txt is removed again, the other source is done" '[[ $(cat "$W/rc") == 1 && ! -e $OUT/20261108_063820.txt && -f $OUT/camera-clip.txt && -f $A/other/$(date -d @$(stat -c %Y "$V2") +%F)-camera-clip.txt ]]'
-check "second write fails: logged, FAILED line (no pointer) for it, pointer for the other" 'grep -q "ERROR 20261108_063820.mp4 could not write .*clips/clip-2026-11-08-063820.txt.*removed .*20261108_063820.txt again" "$LOG" && grep -q "20261108_063820 · FAILED: see steno.log" "$DY" && ! grep -q "20261108_063820 →" "$DY" && grep -q "camera-clip → other/" "$DY"'
+check "second write fails: exit 1, the first .txt is removed again, the other source is done" '[[ $(cat "$W/rc") == 1 && ! -e $OUT/20261108_063820.mp4.txt && -f $OUT/camera-clip.mp4.txt && -f $A/other/$(date -d @$(stat -c %Y "$V2") +%F)-camera-clip.mp4.txt ]]'
+check "second write fails: logged, FAILED line (no pointer) for it, pointer for the other" 'grep -q "ERROR 20261108_063820.mp4 could not write .*clips/clip-2026-11-08-063820.mp4.txt.*removed .*20261108_063820.mp4.txt again" "$LOG" && grep -q "20261108_063820.mp4 · FAILED: see steno.log" "$DY" && ! grep -q "20261108_063820.mp4 →" "$DY" && grep -q "camera-clip.mp4 → other/" "$DY"'
 rm "$A/clips"; steno clip "$V1" --out "$OUT" --device cpu >/dev/null 2>&1; echo $? > "$W/rc"
-check "after the cause is gone, the retry is not refused" '[[ $(cat "$W/rc") == 0 && -f $OUT/20261108_063820.txt && -f $A/clips/clip-2026-11-08-063820.txt ]]'
+check "after the cause is gone, the retry is not refused" '[[ $(cat "$W/rc") == 0 && -f $OUT/20261108_063820.mp4.txt && -f $A/clips/clip-2026-11-08-063820.mp4.txt ]]'
 # 4. every daily-file line is one write()
 SW=$("$PY" -c '
 import os, sys, datetime as dt, pathlib
@@ -40,7 +40,7 @@ PB=$("$PY" -c '
 from stenographr.daily import parse_sessions
 t = """start: 2026-11-11 10:00:00 · live · unknown · audio/a.opus
 [10:00:01] hello there
-clip: 2026-11-11 10:00:05 · 20261108_070641 → clips/clip-2026-11-08-070641.txt
+clip: 2026-11-11 10:00:05 · 20261108_070641 → clips/clip-2026-11-08-070641.mp4.txt
 [10:00:09] second phrase
 end: 2026-11-11 10:00:12 · 12s · ok
 clip: 2026-11-11 10:01:00 · x → clips/y.txt
@@ -113,7 +113,7 @@ echo "== archive not writable"; dfresh
 mkdir -p "$W/an"; (cd "$W/an" && steno --config "$W/bad.toml" notes 2>"$W/err"); echo $? > "$W/rc"
 check "notes, archive not writable: exit 1, names [paths] archive and the config file, no recording" '[[ $(cat "$W/rc") == 1 && ! -e $W/pw.log ]] && grep -q "archive folder .*/afile/sub is not writable" "$W/err" && grep -q "archive = .* under \[paths\] in .*config.toml" "$W/err"'
 V=$(mkvid a.mp4); steno --config "$W/bad.toml" clip "$V" 2>"$W/err"; echo $? > "$W/rc"
-check "clip, archive not writable: exit 1 with the same message, no transcript written" '[[ $(cat "$W/rc") == 1 && ! -e ${V%.mp4}.txt ]] && grep -q "is not writable" "$W/err"'
+check "clip, archive not writable: exit 1 with the same message, no transcript written" '[[ $(cat "$W/rc") == 1 && ! -e ${V}.txt ]] && grep -q "is not writable" "$W/err"'
 mkconf ""
 
 echo "== scripts/get-models.sh"
