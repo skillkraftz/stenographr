@@ -28,7 +28,7 @@ def _manifest(cfg, log: Log, video: Path, result: str) -> None:
     try:
         path = cfg.archive / f"steno-{now:%Y-%m-%d}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
-        daily.append_line(path, clipmod.manifest_line(now, clipmod.kind(video), video.stem, result))
+        daily.append_line(path, clipmod.manifest_line(now, clipmod.kind(video), clipmod.stem_of(video), result))
     except OSError as e:
         log.error(video.name, f"could not write the daily manifest: {type(e).__name__}: {e}")
 

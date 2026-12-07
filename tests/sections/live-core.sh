@@ -129,7 +129,7 @@ dfresh; mkdir -p "$W/gate"
 runcore '
 s = start(); wait(lambda: s.phrases == ["one"]); go(2); go(3); wait(lambda: len(s.phrases) == 3); s.request_stop(); s.record_thread.join(10)
 def boom(*a, **k): raise ValueError("bad clean lines")
-s.result.sess.line = boom                  # fails while the clean: block is written, after the engine succeeded
+s.result.sess.block = boom                 # fails while the clean: block is written, after the engine succeeded
 try: s.clean()
 except ValueError: print("RAISED")
 print("FAILED_FLAG:", s.clean_failed, "TEXT:", s.text())
@@ -137,5 +137,18 @@ print("STATUS:", s.deliver("copy"))
 ' > "$W/core.out" 2>&1
 check "clean-pass error after the engine: clean_failed set, live text used" 'grep -qx "RAISED" "$W/core.out" && grep -qx "FAILED_FLAG: True TEXT: one two three" "$W/core.out"'
 check "end line tells the user: live text, clean pass failed" 'grep -qx "STATUS: ok · copied (live text: clean pass failed, see steno.log)" "$W/core.out"'
+
+echo "== live: the clean block is one write"
+dfresh; mkdir -p "$W/gate"
+runcore '
+from stenographr import daily
+s = start(); wait(lambda: s.phrases == ["one"]); go(2); go(3); wait(lambda: len(s.phrases) == 3); s.request_stop(); s.record_thread.join(10)
+calls = []; real = daily.append_line
+def counting(path, text, header=None): calls.append(text); real(path, text, header)
+daily.append_line = counting
+s.clean()
+print("CLEAN-WRITES:", len(calls), calls[0].startswith("clean:\n") if calls else None)
+' > "$W/core.out" 2>&1
+check "the clean: label and all its lines go out in one append (no half-written block)" 'grep -qx "CLEAN-WRITES: 1 True" "$W/core.out"'
 
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

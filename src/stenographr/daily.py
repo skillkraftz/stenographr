@@ -69,6 +69,7 @@ def replace_failed_block(path: Path, mode: str, audio: str, text: str) -> bool:
     (`os.replace`), under the appenders' lock: a crash leaves the original whole, and no append is lost."""
     try:
         with _locked(path):
+            _drop_stale_tmp(path)                      # left by a crash between create and rename; we hold the lock
             try:
                 lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
             except FileNotFoundError:
@@ -88,10 +89,23 @@ def replace_failed_block(path: Path, mode: str, audio: str, text: str) -> bool:
     return False
 
 
+def _drop_stale_tmp(path: Path) -> None:
+    for t in path.parent.glob(f".{path.name}.*.tmp"):
+        try:
+            t.unlink()
+        except OSError:
+            pass
+
+
 def _write_atomic(path: Path, content: str) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "wb") as f:
+        mode = os.stat(path).st_mode & 0o7777           # the replacement keeps the original's permissions
+    except OSError:
+        mode = 0o644
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "wb") as f:
+            os.fchmod(f.fileno(), mode)                 # open() applies the umask; this does not
             f.write(content.encode("utf-8"))
             f.flush()
             os.fsync(f.fileno())
@@ -163,6 +177,10 @@ class Session:
         """One sentence. With `when`, the line starts with the time of day it was said: [HH:MM:SS]."""
         prefix = f"[{when:%H:%M:%S}] " if when else ""
         self._write(prefix + " ".join(text.split()) + "\n")
+
+    def block(self, label: str, lines: list[tuple[dt.datetime, str]]) -> None:
+        """A label line and its stamped lines in ONE append: a failure leaves all of it or none of it."""
+        self._write(label + "\n" + "".join(f"[{w:%H:%M:%S}] {' '.join(t.split())}\n" for w, t in lines))
 
     def marker(self, text: str) -> None:
         """A bare label line such as `clean:`."""
