@@ -35,8 +35,22 @@ def replacer():
 th = threading.Thread(target=appender); rp = threading.Thread(target=replacer); rp.start(); th.start(); th.join(); stop = True; rp.join()
 lines = p.read_text().splitlines()
 print("RACE:", [f"line {i}" for i in range(N)] == [l for l in lines if l.startswith("line ")])
+# 4. two sessions creating the same new file: its header is written once
+import time, stenographr.log as L
+hp = d / "steno-2026-01-02.txt"; real_exists = Path.exists
+def slow_exists(self, *a, **k):
+    r = real_exists(self, *a, **k)
+    if self == hp: time.sleep(0.3)                 # the other writer gets in between the check and the write
+    return r
+Path.exists = slow_exists
+def start(): daily.Session(L.Log(d / "x.log"), "t", [(hp, "# header")], t, "notes", "w", None)
+ths = [threading.Thread(target=start) for _ in range(2)]
+[x.start() for x in ths]; [x.join() for x in ths]
+Path.exists = real_exists
+print("HEADER-ONCE:", hp.read_text().count("# header"))
 PY
 check "a crash in os.replace leaves the daily file untouched and no temp file" 'grep -qx "CRASH: raised" "$W/d.out" && grep -qx "CRASH-INTACT: True True" "$W/d.out"'
 check "replace swaps the FAILED block; a missing block or file returns False" 'grep -qx "REPLACE: True True True" "$W/d.out" && grep -qx "NONE: False False" "$W/d.out"'
 check "appends racing with replaces are all kept, in order" 'grep -qx "RACE: True" "$W/d.out"'
+check "two sessions creating one daily file write its header once" 'grep -qx "HEADER-ONCE: 1" "$W/d.out"'
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

@@ -286,6 +286,7 @@ class LiveFlow:
             if self.session.done:                      # the delivery went through; the FAILED is the recording's own end (mic gone mid-take)
                 recording_failed = True
             else:                                      # a failed delivery: back to Review, text and all buttons stay
+                self.quit_pending = False              # Ctrl+Q's wish is void: the user stays to retry, a later take must not close
                 self.state.go(P.REVIEW)
                 self.view.status(f"{status} · try again or use another button")
                 self.view.buttons(*self._review_buttons())
@@ -296,7 +297,8 @@ class LiveFlow:
             word += " (the recording had stopped early, see steno.log)"
         self.last = (word, dt.datetime.now().strftime("%H:%M"))
         self.session = None
-        if self.popup or choice == "close":
+        if self.popup or choice == "close" or self.quit_pending:     # Ctrl+Q came before this delivery: done, close
+            self.quit_pending = False
             self.view.exit()
         else:
             self._to_ready()

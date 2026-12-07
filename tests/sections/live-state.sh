@@ -134,10 +134,32 @@ f.state.go(Phase.RECORDING); f.on_quit()
 mid = (f.phase.value, v.exited, s4.stops, list(s4.got))
 f.state.go(Phase.CLEANING); f._review(s4)
 print("QUIT-recording:", mid, v.exited, s4.got)
+# 11. Ctrl+Q at the picker, then a name is picked (the real callback, loop screen): the delivery happens and the screen closes
+class V5(V3):
+    def pick_session(self, names, cb): self.cb = cb
+class FS5(FS3):
+    def __init__(self, fail=False): super().__init__(); self.fail = fail
+    def deliver(self, choice, name=None, pane=None):
+        self.got.append(choice)
+        if self.fail and choice == "send": return "FAILED: send to claude failed"
+        return "ok · " + choice
+def at_picker(fail):
+    v = V5(); f = LiveFlow(cfg, log, "cpu", False, v); s = f.session = FS5(fail)
+    f.state.go(Phase.RECORDING); f.state.go(Phase.CLEANING); f.state.go(Phase.REVIEW)
+    f.claude_panes = {"alpha": "%0", "beta": "%1"}; f.claude_default = None
+    f.on_claude("send"); f.on_quit()
+    return v, f, s
+v, f, s = at_picker(False); v.cb("alpha")
+print("QUIT-picked:", v.exited, f.quit_pending, s.got)
+# 12. the send fails after Ctrl+Q: stay in Review for a retry, and the flag must not close a later take
+v, f, s = at_picker(True); v.cb("alpha")
+print("QUIT-failed:", v.exited, f.quit_pending, f.phase.value)
 PY
 check "Ctrl+Q while recording stops the take (no exit yet), then at Review delivers close" 'grep -qx "QUIT-recording: (.stopping., False, 1, \[\]) True \[.close.\]" "$W/st.out"'
 check "Ctrl+Q while stopping or cleaning waits (no exit, says busy), then closes at Review through deliver(close)" 'grep -qx "QUIT-stopping: False False True None True" "$W/st.out" && grep -qx "QUIT-cleaning: False False True None True" "$W/st.out"'
 check "Ctrl+Q while picking waits for the picker, then delivers close; at Review it delivers close at once" 'grep -qx "QUIT-picking: False True \[.close.\]" "$W/st.out" && grep -qx "QUIT-review: True \[.close.\]" "$W/st.out"'
+check "Ctrl+Q at the picker, then a pick: the send is delivered and the screen closes (loop screen too)" 'grep -qx "QUIT-picked: True False \[.send.\]" "$W/st.out"'
+check "Ctrl+Q, then a failed delivery: Review stays, the screen is open and no stale quit is left" 'grep -qx "QUIT-failed: False False review" "$W/st.out"'
 check "failed Copy returns to Review with all buttons, error in the status, take kept; a retry then delivers" 'grep -qx "FAILED-copy: review (.copy., .append., .send., .close.) True True False" "$W/st.out" && grep -qx "RETRY-copy: True None" "$W/st.out"'
 check "failed Send returns to Review with all buttons; Copy afterwards works" 'grep -qx "FAILED-send: review (.copy., .append., .send., .close.) True True False" "$W/st.out" && grep -qx "RETRY-send: True None" "$W/st.out"'
 check "while recording the status says q/Esc are disabled until Stop" 'grep -qx "QESC-REC: True" "$W/st.out"'

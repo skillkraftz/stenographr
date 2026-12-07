@@ -222,7 +222,7 @@ daily file: today's, or if that has no pieces, the most recent daily file that d
     chunk needs ~1.2 GB of VRAM at most, and the GPU->CPU fallback applies as everywhere. If a Copy, Append or Send fails
     the screen returns to Review (error in the status line, all buttons, the Ctrl+` popup too), the take stays and no end
     line is written yet: retry or use another button; the end line comes with the eventual choice (or the window closing).
-    While recording or cleaning the status line says q/Esc are disabled. **Ctrl+Q** while recording is Stop then Close (the take is cleaned and delivered, never dropped). While picking a session, stopping or cleaning does not quit at once: the status says "Busy, finishing…", and when the phase ends it does what Close does (clipboard included; picking cancelled: Close; an error: just exits). At the button step, on Ready and on errors it is Close.
+    While recording or cleaning the status line says q/Esc are disabled. **Ctrl+Q** while recording is Stop then Close (the take is cleaned and delivered, never dropped). While picking a session, stopping or cleaning does not quit at once: the status says "Busy, finishing…", and when the phase ends it does what Close does (clipboard included; picking cancelled: Close; a session picked: that delivery, then it exits; a failed delivery: stays at Review and the Ctrl+Q is forgotten; an error: just exits). At the button step, on Ready and on errors it is Close.
   - **Claude: append and send** (two buttons, replacing "Send to Claude"). The target is the Claude pane, found in
     this order (`tmuxsend.choose_target`, plain `tmux`):
     1. `STENO_CLAUDE_PANE` (a pane id like `%12`), else the older `HB_CLAUDE_PANE` (fallback, still read), in our own environment;
