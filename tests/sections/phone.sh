@@ -115,6 +115,37 @@ check "transcribe again that fails again: the one FAILED block stays one (not a 
 check "transcribe again that works: the FAILED block is replaced by the transcript" 'stop; FAKE_ENGINE_FAIL= start ""; [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/eeeeeeee-0004/retry) == 200 ]] && waitfor eeeeeeee-0004 done && [[ $(grep -c "^start:" "$DAILY") == 1 && $(grep -c "FAILED" "$DAILY") == 0 && $(grep -c "^end:.* · ok$" "$DAILY") == 1 ]] && grep -qE "^\[[0-9:]+\] " "$DAILY"'
 check "transcribe again: refused with 409 for a note that did not fail" 'stop; fresh; start ""; post "$W/fx/android.webm" eeeeeeee-0005 audio/webm >/dev/null; waitfor eeeeeeee-0005 done && [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/eeeeeeee-0005/retry) == 409 ]]'
 check "yesterday: /api/notes?day=yesterday is another list (empty here), the page knows ?day=yesterday and shows the version" '[[ $(curl -s "$URL/api/notes?day=yesterday") == "[]" && $(curl -s "$URL/?day=yesterday" | grep -c "const OFFSET = 1") == 1 && $(curl -s "$URL/" | grep -c "const OFFSET = 0") == 1 ]]'
+check "title edit: a saved note's title changes in its state file and its text file (the file is renamed), 404 for an unknown note, 400 for a bad body" 'PDX=$A/phone/$DAY; [[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"title\":\"New  name\"}" $URL/api/notes/eeeeeeee-0005/title) == 200 && $(field eeeeeeee-0005 title) == "New name" && $(ls "$PDX" | wc -l) == 1 ]] && F=$(ls "$PDX"/*-new-name.txt) && [[ $(sed -n 1p "$F") == *" · New name · "* && $(sed -n 3p "$F") == "Phone note text." ]] && [[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"title\":\"x\"}" $URL/api/notes/nnnnnnnn-9999/title) == 404 && $(curl -s -o /dev/null -w %{http_code} -X POST -d "[1]" $URL/api/notes/eeeeeeee-0005/title) == 400 ]] && [[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"title\":\"\"}" $URL/api/notes/eeeeeeee-0005/title) == 200 && $(ls "$PDX" | wc -l) == 1 && -n $(ls "$PDX"/??-??-??.txt) ]]'
+check "stuck note: working for more than 5 minutes is reported as stuck and can be transcribed again; a fresh working note is refused (409)" '"$PY" - "$A" <<"PY"
+import sys, threading, queue, time
+import datetime as dt
+from pathlib import Path
+from stenographr.phone import Store, STUCK_SECS
+class L:
+    def error(self, *a): pass
+    info = error
+a = Path(sys.argv[1]); (a / "phone").mkdir(parents=True, exist_ok=True)
+s = Store.__new__(Store); s.lock = threading.Lock(); s.q = queue.Queue(); s.dir = a / "phone"; s.log = L()
+now = dt.datetime.now().replace(microsecond=0).isoformat()
+mk = lambda i, at: {"id": i, "start": now, "saved": now, "title": "", "seconds": 1, "audio": "audio/x.webm", "status": "working", "text": "", "error": "", "status_at": at}
+s.notes = {"stuck0001": mk("stuck0001", time.time() - STUCK_SECS - 5), "fresh0001": mk("fresh0001", time.time() - 20)}
+s.cfg = type("C", (), {"archive": a})()
+rows = {r["id"]: r for r in s.today()}
+assert rows["stuck0001"]["stuck"] is True and rows["fresh0001"]["stuck"] is False, rows
+assert s.retry("fresh0001")[0] == 409
+long = mk("long00001", time.time() - STUCK_SECS - 5); long["seconds"] = 1200       # 20 min recording: stuck only after 30 min
+s.notes["long00001"] = long
+assert [r for r in s.today() if r["id"] == "long00001"][0]["stuck"] is False
+long["status_at"] = time.time() - 1801
+assert [r for r in s.today() if r["id"] == "long00001"][0]["stuck"] is True
+assert s.retry("long00001")[0] == 200 and s.notes["long00001"]["attempt"] == 1
+code, ans = s.retry("stuck0001")
+assert code == 200 and s.notes["stuck0001"]["status"] == "queued" and s.q.get_nowait() == "long00001" and s.q.get_nowait() == "stuck0001", (code, ans)
+PY'
+stop; fresh; FAKE_ENGINE_CLEAN_DELAY=5 STENO_PHONE_STUCK_SECS=1 start ""
+post "$W/fx/android.webm" tttttttt-0001 audio/webm "Slow one" 2 >/dev/null
+check "stuck note: a slow first attempt that finishes after Transcribe again is dropped: one daily block, one log line, note done" 'for _ in $(seq 100); do [[ $(field tttttttt-0001 stuck) == True ]] && break; sleep 0.1; done; [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/tttttttt-0001/retry) == 200 ]] && waitfor tttttttt-0001 done && [[ $(grep -c "^start:" "$DAILY") == 1 && $(grep -c "^end:" "$DAILY") == 1 ]] && [[ $(grep -c "tttttttt-0001 attempt 0 finished after a newer one was started: its result is dropped" "$LOG") == 1 ]] && [[ $(field tttttttt-0001 text) == "Phone note text." ]]'
+stop; fresh; start ""
 check "the page: banner for a blocked microphone, Transcribe again, purple Send, empty text, Title (optional)" 'P=$(curl -s $URL/); for w in "Settings → Site → Microphone → Allow" "Transcribe again" "Manager is offline. Tap to retry" "Already sent. Tap to send again" "Nothing yet. Tap Record and talk." "Title (optional)" "#b48cff"; do grep -qF "$w" <<<"$P" || exit 1; done'
 
 # ---- a restart picks up what was still queued

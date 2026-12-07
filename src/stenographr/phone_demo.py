@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from . import phone
@@ -35,6 +36,7 @@ SEEDS = [  # (time, title, status, text, sent, deliver, delivery state)
     ("13:25", "", "queued", "", None, None, None),
     ("14:00", "Send will fail", "done", "Pressing Send on this one shows what happens when the manager is down.", None, None, None),
     ("14:10", "Quiet room", "done", "", None, None, None),
+    ("13:30", "Stuck transcription", "working", "", None, None, None),    # the worker is gone: "Still working…" after 5 minutes
 ]
 
 
@@ -57,6 +59,7 @@ def make_store(root: Path) -> DemoStore:
             n["sent"] = {**sent, "at": start.isoformat()}
         if deliver:
             n["deliver"], n["delivery"] = deliver, {"state": state, "tries": 1}
+        n["status_at"] = time.time() - (phone.stuck_after(n) + 60 if title == "Stuck transcription" else 0)
         store.notes[n["id"]] = n
     return store
 
