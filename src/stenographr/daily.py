@@ -47,10 +47,13 @@ def _locked(path: Path):
         os.close(fd)                                   # closing drops the lock
 
 
-def append_line(path: Path, text: str) -> None:
+def append_line(path: Path, text: str, header: str | None = None) -> None:
     """Append `text` (one or more whole lines): the file is opened for append, written once, closed (no handle is
-    kept between writes), under the writers' lock."""
+    kept between writes), under the writers' lock. `header` (a line) goes first, only if the file does not exist yet:
+    checked under the lock, so two writers creating the file never both write it."""
     with _locked(path):
+        if header and not path.exists():
+            text = header + "\n" + text
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         try:
             data = text.encode("utf-8")
@@ -152,11 +155,7 @@ class Session:
         for path, header in self.targets:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                if first and header and not path.exists():
-                    text_out = header + "\n" + text
-                else:
-                    text_out = text
-                append_line(path, text_out)
+                append_line(path, text, header if first else None)
             except OSError as e:
                 self.log.error(self.name, f"could not write {path}: {type(e).__name__}: {e}")
 
