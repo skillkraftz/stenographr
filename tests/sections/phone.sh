@@ -22,7 +22,7 @@ BIGCONF=$'[phone]\nmax_mb = 1'
 SPID=
 start() {      # start [extra config]: the server on a free port; sets $URL
   mkconf "$1"; : > "$W/srv.out"
-  steno phone --port 0 > "$W/srv.out" 2> "$W/srv.err" & SPID=$!
+  ( exec "$PY" -m stenographr.cli phone --port 0 ) > "$W/srv.out" 2> "$W/srv.err" & SPID=$!    # exec: $SPID is the server itself, so stop really stops it
   for _ in $(seq 100); do grep -q "listening on" "$W/srv.out" && break; sleep 0.1; done
   PORT=$(grep -o ':[0-9]*  ' "$W/srv.out" | tr -d ': '); URL=http://127.0.0.1:$PORT
 }
@@ -57,7 +57,7 @@ stop; start ""
 check "the page template is filled in one pass: a title that looks like a placeholder stays as it is, the real ones are filled" 'P=$(curl -s $URL/); [[ $(grep -o "x/\*OFFSET\*/0y" <<<"$P" | wc -l) == 1 ]] && grep -q "OFFSET = 0, VERSION" <<<"$P" && grep -q "x/\*OFFSET\*/0y /\*NOTES\*/\[\] z" <<<"$P"'
 
 # ---- upload: audio saved, text appended in the session format
-fresh; start ""
+stop; fresh; start ""
 check "listens on 127.0.0.1 only" 'ss -ltn | grep -q "127.0.0.1:$PORT " && ! ss -ltn | grep -qE "(0.0.0.0|\*|\[::\]):$PORT "'
 check "GET / serves the page, manifest and icon" '[[ $(curl -s $URL/ | grep -c "MediaRecorder") -ge 1 && $(curl -s $URL/manifest.webmanifest | grep -c standalone) == 1 && $(curl -s $URL/icon-192.png | head -c 4 | tail -c 3) == PNG ]]'
 if command -v node >/dev/null; then       # the page's script against stub browser objects: tests/page-test.js
@@ -145,6 +145,12 @@ PY'
 stop; fresh; FAKE_ENGINE_CLEAN_DELAY=5 STENO_PHONE_STUCK_SECS=1 start ""
 post "$W/fx/android.webm" tttttttt-0001 audio/webm "Slow one" 2 >/dev/null
 check "stuck note: a slow first attempt that finishes after Transcribe again is dropped: one daily block, one log line, note done" 'for _ in $(seq 100); do [[ $(field tttttttt-0001 stuck) == True ]] && break; sleep 0.1; done; [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/tttttttt-0001/retry) == 200 ]] && waitfor tttttttt-0001 done && [[ $(grep -c "^start:" "$DAILY") == 1 && $(grep -c "^end:" "$DAILY") == 1 ]] && [[ $(grep -c "tttttttt-0001 attempt 0 finished after a newer one was started: its result is dropped" "$LOG") == 1 ]] && [[ $(field tttttttt-0001 text) == "Phone note text." ]]'
+stop; fresh; : > "$W/hang"; FAKE_ENGINE_HANG="$W/hang" STENO_PHONE_TIMEOUT_SECS=2 start ""
+post "$W/fx/android.webm" hhhhhhhh-0001 audio/webm "Hangs" 2 >/dev/null
+post "$W/fx/android.webm" hhhhhhhh-0002 audio/webm "Next" 2 >/dev/null
+rm -f "$W/hang.gone"
+check "hung attempt: killed after the timeout, the note is failed with 'took too long: tap Transcribe again' (also in the daily file and steno.log), no process left hanging" 'waitfor hhhhhhhh-0001 failed && [[ $(field hhhhhhhh-0001 error) == "took too long: tap Transcribe again" ]] && grep -q "FAILED: took too long: tap Transcribe again" "$DAILY" && grep -q "ERROR hhhhhhhh-0001 attempt 0 took too long" "$LOG"'
+check "hung attempt: the next queued note is not blocked (it hangs too while the flag exists, then is killed too); with the flag gone, Transcribe again works" 'waitfor hhhhhhhh-0002 failed && rm "$W/hang" && [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/hhhhhhhh-0001/retry) == 200 ]] && waitfor hhhhhhhh-0001 done && [[ $(field hhhhhhhh-0001 text) == "Phone note text." ]] && [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/hhhhhhhh-0002/retry) == 200 ]] && waitfor hhhhhhhh-0002 done'
 stop; fresh; start ""
 check "the page: banner for a blocked microphone, Transcribe again, purple Send, empty text, Title (optional)" 'P=$(curl -s $URL/); for w in "Settings → Site → Microphone → Allow" "Transcribe again" "Manager is offline. Tap to retry" "Already sent. Tap to send again" "Nothing yet. Tap Record and talk." "Title (optional)" "#b48cff"; do grep -qF "$w" <<<"$P" || exit 1; done'
 

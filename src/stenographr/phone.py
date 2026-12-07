@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import multiprocessing
 import os
 import queue
 import re
@@ -44,6 +45,87 @@ DASHBEAM_TIMEOUT = 5.0                                   # seconds; dashbeam is 
 DELIVER_TRIES = 3                                        # automatic delivery (X-Deliver): tries, then "not delivered"
 STUCK_SECS = 300.0                                       # a note "working" longer than this (or 1.5 x its length, if more) is offered "Transcribe again"
 STUCK_FACTOR = 1.5
+TIMEOUT_SECS = 600.0                                     # one transcription attempt is killed after max(10 min, 3 x the recording's length) (env STENO_PHONE_TIMEOUT_SECS replaces the 10 min, for tests)
+TIMEOUT_FACTOR = 3.0
+TOO_LONG = "took too long: tap Transcribe again"
+
+
+def attempt_timeout(n: dict) -> float:
+    base = float(os.environ.get("STENO_PHONE_TIMEOUT_SECS") or TIMEOUT_SECS)
+    return max(base, TIMEOUT_FACTOR * float(n.get("seconds") or 0))
+
+
+class AttemptTimeout(Exception):
+    pass
+
+
+class ChildError(Exception):
+    """The transcriber process answered with an error (its text is already `Type: message`) or died."""
+
+
+def _child(cfg, log_path, requested: str, conn) -> None:
+    """The transcriber process: loads the engine on its first job, keeps it for the burst. Job = (note id, audio path)."""
+    log = Log(log_path)
+    engines = Engines(cfg, log)
+    while True:
+        try:
+            nid, path = conn.recv()
+        except EOFError:
+            return
+        try:
+            audio = clipmod.extract_audio(Path(path))
+            engines.decide(requested, NAME)
+            segs, _ = transcribe_audio(cfg, log, engines, nid, audio, requested, method="transcribe_long")
+            conn.send(("ok", [dict(s) for s in segs], len(audio) / clipmod.SR))
+        except Exception as e:                           # noqa: BLE001
+            conn.send(("err", f"{type(e).__name__}: {e}"))
+
+
+class Transcriber:
+    """The engine lives in a child process so a hung attempt can be killed (a thread cannot be). One child per burst."""
+
+    def __init__(self, cfg, log: Log, requested: str):
+        self.cfg, self.log, self.requested = cfg, log, requested
+        self.proc = None
+        self.conn = None
+
+    def _start(self) -> None:
+        ctx = multiprocessing.get_context("spawn")
+        self.conn, child_end = ctx.Pipe()
+        self.proc = ctx.Process(target=_child, args=(self.cfg, self.log.path, self.requested, child_end), daemon=True)
+        self.proc.start()
+        child_end.close()
+
+    def run(self, nid: str, path: Path, timeout: float):
+        if self.proc is None:
+            self._start()
+        try:
+            self.conn.send((nid, str(path)))
+            if not self.conn.poll(timeout):
+                raise AttemptTimeout()
+            kind, *rest = self.conn.recv()
+        except AttemptTimeout:
+            self.close()
+            raise
+        except (EOFError, OSError):
+            self.close()
+            raise ChildError("the transcriber process stopped")
+        if kind == "err":
+            self.close()                                 # e.g. a model that failed to load gets a fresh try next time
+            raise ChildError(rest[0])
+        return rest[0], rest[1]
+
+    def close(self) -> None:
+        p, c, self.proc, self.conn = self.proc, self.conn, None, None
+        if c is not None:
+            try:
+                c.close()
+            except OSError:
+                pass
+        if p is not None:
+            if p.is_alive():
+                p.kill()
+            p.join(5)
 
 
 def stuck_after(n: dict) -> float:
@@ -327,7 +409,7 @@ class Store:
             os.nice(NICE)       # Linux nice is per thread: only this thread (and the ffmpeg/engine threads it starts)
         except OSError:         # is lowered; the web handlers and the rest of the process keep their priority
             pass
-        engines: Engines | None = None
+        tr: Transcriber | None = None
         self.deliver_due()                               # after a restart: deliveries that were still open
         while True:
             try:
@@ -335,18 +417,22 @@ class Store:
             except queue.Empty:
                 self.deliver_due()                       # retries that are due
                 continue
-            if engines is None:
-                engines = Engines(self.cfg, self.log)
+            if tr is None:
+                tr = Transcriber(self.cfg, self.log, self.requested)
             mine = self.notes[nid].get("attempt", 0)
             try:
-                self._transcribe(nid, engines, mine)
+                self._transcribe(nid, tr, mine)
+            except AttemptTimeout:                       # the child is already killed; the next job starts a fresh one
+                self.log.error(nid, f"attempt {mine} took too long (over {attempt_timeout(self.notes[nid]):.0f} s): killed")
+                self._fail(nid, TOO_LONG, mine)
             except Exception as e:                       # noqa: BLE001 - one bad note never stops the queue
-                self.log.error(nid, f"{type(e).__name__}: {e}")
+                self.log.error(nid, str(e) if isinstance(e, ChildError) else f"{type(e).__name__}: {e}")
                 self._fail(nid, "transcription failed", mine)
-                engines = None                           # e.g. a model that failed to load gets a fresh try next time
+                tr.close()
             self.deliver(nid)                            # a no-op unless the upload had X-Deliver
             if self.q.empty():
-                engines = None                           # burst over: free the model
+                tr.close()                               # burst over: free the model
+                tr = None
 
     def rename(self, nid: str, title: str) -> tuple[int, dict]:
         """Change a note's title, also after it was saved: in its state file and, if it has one, in its text file
@@ -450,7 +536,7 @@ class Store:
                 return True
         return False
 
-    def _transcribe(self, nid: str, engines: Engines, mine: int) -> None:
+    def _transcribe(self, nid: str, tr: Transcriber, mine: int) -> None:
         n = self.notes[nid]
         self.update(nid, status="working")
         start = dt.datetime.fromisoformat(n["start"])
@@ -458,11 +544,8 @@ class Store:
             return
         if n.get("retry"):
             self.update(nid, retry=False)
-        audio = clipmod.extract_audio(self.cfg.archive / n["audio"])
-        engines.decide(self.requested, NAME)
-        segs, _ = transcribe_audio(self.cfg, self.log, engines, nid, audio, self.requested, method="transcribe_long")
+        segs, seconds = tr.run(nid, self.cfg.archive / n["audio"], attempt_timeout(n))
         lines = [(start + dt.timedelta(seconds=s["start"]), s["text"].strip()) for s in segs if s["text"].strip()]
-        seconds = len(audio) / clipmod.SR
         status = daily.ok(no_speech=not lines)
         if not self._finish(nid, mine, start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], lines, seconds, status),
                             status="done", text=" ".join(t for _, t in lines), seconds=seconds):
