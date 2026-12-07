@@ -31,6 +31,8 @@ stenographr keybinding install   # Ctrl+` opens a popup that records at once
 A [Textual](https://textual.textualize.io/) screen. It shows each phrase as you speak (lowercase, no punctuation); when you stop it
 re-transcribes the whole take for proper sentences. **Copy** puts the text on the clipboard (plus a trailing space), **Append** and **Send**
 type it into the Claude Code pane of the tmux session. Only one instance records at a time; the model loads once per app.
+**Ctrl+Q** while recording is Stop, then Close (the take is still cleaned and delivered, never dropped); while a session is being picked, stopped or cleaned the
+screen says "Busy, finishing…" and closes when that step ends.
 It adapts to the pane size (a tall narrow sidebar works):
 
 ![80x24 live screen, review step](docs/img/live-review-80x24.png)
@@ -52,7 +54,7 @@ Every capture is a session block in the daily file with its audio (`<archive>/au
 ## notes
 
 `stenographr notes` (alias `steno`) dictates in the terminal until Ctrl+C: each sentence is printed and appended at once to
-`steno-YYYY-MM-DD.txt` (in a git repo: `<repo root>/steno/`, added to `.gitignore`) and to the daily file. Timestamps go only into those files.
+`steno-YYYY-MM-DD.txt` (in a git repo: `<repo root>/steno/`, added to `.gitignore`) and to the daily file. Timestamps go only into those files. `notes` and `live` need a writable `$XDG_RUNTIME_DIR/stenographr`; if not, one line on stderr and exit 1.
 
 ![notes: terminal and the resulting file](docs/img/notes-session.png)
 
@@ -78,11 +80,11 @@ clip: 2026-11-09 08:37:05 · 20261109_083630 → clips/clip-2026-11-09-083630.tx
 ```
 
 `--out DIR`, `--recorded-at "YYYY-MM-DD HH:MM"` and `--device cpu|gpu|auto` are optional. One transcript per video: if it exists the video is
-refused with the `rm` to redo it (exit 1), nothing is overwritten. A video without audio gets `(no audio)`. The GPU is used only when it is free enough; otherwise CPU.
+refused with the `rm` to redo it (exit 1), nothing is overwritten. Two videos with the same name and different extensions (`a.mp4`, `a.mov`) get `a.mp4.txt` / `a.mov.txt`, so neither is refused as already done; a lone file keeps the plain name. A video without audio gets `(no audio)`. The GPU is used only when it is free enough; otherwise CPU.
 
 ## srt
 
-`stenographr srt FILE.txt` writes `FILE.srt` next to it (replacing an existing one; never automatic; it refuses an `.srt` or a file without timed lines instead of writing an empty one).
+`stenographr srt FILE.txt` writes `FILE.srt` next to it (replacing an existing one; never automatic; it refuses an `.srt`, a file that is not UTF-8 text or a file without timed lines instead of writing an empty one).
 
 ## keybinding
 
@@ -113,8 +115,8 @@ require for the microphone. Tailnet only, never Funnel.
 
 The upload returns at once; the text appears in the page's list when the transcription is done (CPU, same engine as `notes`). The page keeps
 the recording, retrying, until the server has saved it, even across a page reload. The original recording is kept as sent
-(`audio/<start>-phone.webm` from Android, `.m4a` from iPhone). If the transcription fails the audio stays, the daily block says `FAILED` and the note shows a red "Transcription failed" chip with a **Transcribe again** button; it runs the transcription again and replaces the FAILED block (one block per note, never two).
-A blocked microphone or a failed action shows a banner with what to do (for the microphone: Settings → Site → Microphone → Allow). A **Yesterday** link above the list shows yesterday's notes (a note counts for the day it was saved, so one finished just after midnight is under Today). If the page is closed or reloaded while recording, the next visit offers the cut-off recording to upload or discard. The footer shows the version.
+(`audio/<start>-phone.webm` from Android, `.m4a` from iPhone). If the transcription fails the audio stays, the daily block says `FAILED` and the note shows a red "Transcription failed" chip with a **Transcribe again** button; it runs the transcription again and replaces the FAILED block (one block per note, never two; the daily file is rewritten crash-safely, so a crash mid-replace leaves the old file intact).
+A blocked microphone or a failed action shows a banner with what to do (for the microphone: Settings → Site → Microphone → Allow). A **Yesterday** link above the list shows yesterday's notes (a note counts for the day it was saved, so one finished just after midnight is under Today). If the page is closed or reloaded while recording, the next visit offers the cut-off recording (with the title you had typed) to upload or discard. The footer shows the version.
 Each note (newest first) has two buttons side by side under its text: the outlined **Copy** puts the text on the phone's clipboard to paste into other apps (the text can also be
 selected by long-press), and the purple **Send to manager** (the title goes in front of the text) posts the
 note to dashbeam's memo inbox (`http://127.0.0.1:3140`, set `dashbeam_url` under `[phone]` to change it); the button then turns green and shows "Sent ✓ (to the manager)", and
@@ -122,7 +124,7 @@ pressing it again asks ("Already sent. Tap to send again") before sending twice.
 automatically when its text is ready: to the memo inbox, or as a comment on that planbeam ticket (`/api/tasks/<id>/comment`). If dashbeam
 is down it is tried again (3 tries over ~10 min), then the page shows a red "Not delivered" chip and the Send button ("Send to manager (not delivered yet)") is there. `GET /api/notes` lists
 today's notes with `deliver` and `delivery` (`none|pending|retrying|sent|not_delivered`). Every finished note is also a plain text file with its time, title, duration and audio path:
-`<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title].txt` (default `/data/transcripts/phone/...`). Notes that already exist get their file when the
+`<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title].txt` (the date is the day the note was saved; default `/data/transcripts/phone/...`). Notes that already exist get their file when the
 server starts, or with `stenographr phone --backfill`; an existing file is never overwritten.
 To have the service start without you being logged in, run `loginctl enable-linger $USER` once.
 
@@ -133,7 +135,7 @@ To have the service start without you being logged in, run `loginctl enable-ling
 
 ## Config
 
-`~/.config/stenographr/config.toml`, every key optional:
+`~/.config/stenographr/config.toml`, every key optional (an invalid file, unknown key or wrong value type is one line on stderr and exit 2, for every command):
 
 ```toml
 [paths]
