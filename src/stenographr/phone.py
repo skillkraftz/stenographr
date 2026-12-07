@@ -42,7 +42,19 @@ NICE = 10                                                # the transcription wor
 TAGS = ("manager", "task", "idea")
 DASHBEAM_TIMEOUT = 5.0                                   # seconds; dashbeam is on this machine
 DELIVER_TRIES = 3                                        # automatic delivery (X-Deliver): tries, then "not delivered"
-STUCK_SECS = 300.0                                       # a note "working" longer than this is offered "Transcribe again"
+STUCK_SECS = 300.0                                       # a note "working" longer than this (or 1.5 x its length, if more) is offered "Transcribe again"
+STUCK_FACTOR = 1.5
+
+
+def stuck_after(n: dict) -> float:
+    """Seconds of "working" after which a note counts as stuck: at least STUCK_SECS (env STENO_PHONE_STUCK_SECS, for tests),
+    and 1.5 x the recording's length, so a long recording that is still being transcribed is not offered a retry too early."""
+    base = float(os.environ.get("STENO_PHONE_STUCK_SECS") or STUCK_SECS)
+    return max(base, STUCK_FACTOR * float(n.get("seconds") or 0))
+
+
+def is_stuck(n: dict, now: float) -> bool:
+    return n["status"] == "working" and now - n.get("status_at", now) > stuck_after(n)
 DELIVER_RETRY_SECS = 300.0                               # between tries: 3 tries over ~10 min (env STENO_PHONE_RETRY_SECS, for tests)
 _DELIVER = re.compile(r"^(manager|task:[0-9]{1,9})$")
 _ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -205,7 +217,7 @@ class Store:
             rows = [dict(n, saved=saved_at(n)) for n in self.notes.values() if saved_at(n).startswith(day)]
         rows.sort(key=lambda n: n["saved"])
         now = time.time()
-        return [{"stuck": n["status"] == "working" and now - n.get("status_at", now) > STUCK_SECS, "id": n["id"], "time": n["saved"][11:16], "title": n["title"], "status": n["status"],
+        return [{"stuck": is_stuck(n, now), "id": n["id"], "time": n["saved"][11:16], "title": n["title"], "status": n["status"],
                  "text": n["text"], "error": n["error"], "sent": n.get("sent"), "deliver": n.get("deliver"),
                  "delivery": (n.get("delivery") or {}).get("state", "none")} for n in rows]
 
@@ -325,11 +337,12 @@ class Store:
                 continue
             if engines is None:
                 engines = Engines(self.cfg, self.log)
+            mine = self.notes[nid].get("attempt", 0)
             try:
-                self._transcribe(nid, engines)
+                self._transcribe(nid, engines, mine)
             except Exception as e:                       # noqa: BLE001 - one bad note never stops the queue
                 self.log.error(nid, f"{type(e).__name__}: {e}")
-                self._fail(nid, "transcription failed")
+                self._fail(nid, "transcription failed", mine)
                 engines = None                           # e.g. a model that failed to load gets a fresh try next time
             self.deliver(nid)                            # a no-op unless the upload had X-Deliver
             if self.q.empty():
@@ -373,10 +386,9 @@ class Store:
             n = self.notes.get(nid)
             if n is None:
                 return 404, {"error": "unknown note"}
-            stuck = n["status"] == "working" and time.time() - n.get("status_at", time.time()) > STUCK_SECS
-            if n["status"] != "failed" and not stuck:
+            if n["status"] != "failed" and not is_stuck(n, time.time()):
                 return 409, {"error": "only a failed or stuck note can be transcribed again"}
-            n.update(status="queued", error="", retry=True, status_at=time.time())
+            n.update(status="queued", error="", retry=True, status_at=time.time(), attempt=n.get("attempt", 0) + 1)   # a new attempt: an older one that is still running is dropped when it finishes
             d = n.get("delivery") or {}
             if n.get("deliver") and d.get("state") == "not_delivered" and d.get("why") == "no text to deliver":
                 n["delivery"] = {"state": "pending", "tries": 0}      # it failed before there was anything to deliver: deliver the new text
@@ -388,11 +400,27 @@ class Store:
         self.log.info(nid, "transcribe again (asked on the page)")
         return 200, {"id": nid, "status": "queued"}
 
-    def _fail(self, nid: str, why: str) -> None:
+    def _fail(self, nid: str, why: str, mine: int | None = None) -> None:
         n = self.notes[nid]
         start = dt.datetime.fromisoformat(n["start"])
-        self._append(start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], [], n["seconds"], daily.failed(why)), nid, n["audio"])
-        self.update(nid, status="failed", error=why)
+        self._finish(nid, mine, start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], [], n["seconds"], daily.failed(why)),
+                     status="failed", error=why)
+
+    def _finish(self, nid: str, mine: int | None, start: dt.datetime, block: str, **kw) -> bool:
+        """The result of attempt `mine`: its daily block and its state, in one step under the lock. If a newer attempt
+        exists (Transcribe again was asked meanwhile), the result is dropped: no block, no state change. True if used."""
+        with self.lock:
+            n = self.notes[nid]
+            if mine is not None and n.get("attempt", 0) != mine:
+                self.log.info(nid, f"attempt {mine} finished after a newer one was started: its result is dropped")
+                return False
+            self._append(start, block, nid, n["audio"])
+            n.update(kw, status_at=time.time())
+            try:
+                self._save(n)
+            except OSError as e:
+                self.log.error(nid, f"could not save the note state: {type(e).__name__}: {e}")
+        return True
 
     def _append(self, start: dt.datetime, text: str, nid: str, audio: str | None = None) -> None:
         """Append a block; with `audio` (a transcribe-again), the note's FAILED block is replaced if it is there."""
@@ -422,7 +450,7 @@ class Store:
                 return True
         return False
 
-    def _transcribe(self, nid: str, engines: Engines) -> None:
+    def _transcribe(self, nid: str, engines: Engines, mine: int) -> None:
         n = self.notes[nid]
         self.update(nid, status="working")
         start = dt.datetime.fromisoformat(n["start"])
@@ -436,8 +464,9 @@ class Store:
         lines = [(start + dt.timedelta(seconds=s["start"]), s["text"].strip()) for s in segs if s["text"].strip()]
         seconds = len(audio) / clipmod.SR
         status = daily.ok(no_speech=not lines)
-        self._append(start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], lines, seconds, status), nid, n["audio"])
-        self.update(nid, status="done", text=" ".join(t for _, t in lines), seconds=seconds)
+        if not self._finish(nid, mine, start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], lines, seconds, status),
+                            status="done", text=" ".join(t for _, t in lines), seconds=seconds):
+            return
         self.write_file(nid)
         self.log.info(nid, f"finish: {len(lines)} lines, {status}")
 

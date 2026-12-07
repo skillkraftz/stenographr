@@ -59,7 +59,7 @@ def make_store(root: Path) -> DemoStore:
             n["sent"] = {**sent, "at": start.isoformat()}
         if deliver:
             n["deliver"], n["delivery"] = deliver, {"state": state, "tries": 1}
-        n["status_at"] = time.time() - (phone.STUCK_SECS + 60 if title == "Stuck transcription" else 0)
+        n["status_at"] = time.time() - (phone.stuck_after(n) + 60 if title == "Stuck transcription" else 0)
         store.notes[n["id"]] = n
     return store
 

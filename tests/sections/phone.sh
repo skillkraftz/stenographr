@@ -133,9 +133,19 @@ s.cfg = type("C", (), {"archive": a})()
 rows = {r["id"]: r for r in s.today()}
 assert rows["stuck0001"]["stuck"] is True and rows["fresh0001"]["stuck"] is False, rows
 assert s.retry("fresh0001")[0] == 409
+long = mk("long00001", time.time() - STUCK_SECS - 5); long["seconds"] = 1200       # 20 min recording: stuck only after 30 min
+s.notes["long00001"] = long
+assert [r for r in s.today() if r["id"] == "long00001"][0]["stuck"] is False
+long["status_at"] = time.time() - 1801
+assert [r for r in s.today() if r["id"] == "long00001"][0]["stuck"] is True
+assert s.retry("long00001")[0] == 200 and s.notes["long00001"]["attempt"] == 1
 code, ans = s.retry("stuck0001")
-assert code == 200 and s.notes["stuck0001"]["status"] == "queued" and s.q.get_nowait() == "stuck0001", (code, ans)
+assert code == 200 and s.notes["stuck0001"]["status"] == "queued" and s.q.get_nowait() == "long00001" and s.q.get_nowait() == "stuck0001", (code, ans)
 PY'
+stop; fresh; FAKE_ENGINE_CLEAN_DELAY=5 STENO_PHONE_STUCK_SECS=1 start ""
+post "$W/fx/android.webm" tttttttt-0001 audio/webm "Slow one" 2 >/dev/null
+check "stuck note: a slow first attempt that finishes after Transcribe again is dropped: one daily block, one log line, note done" 'for _ in $(seq 100); do [[ $(field tttttttt-0001 stuck) == True ]] && break; sleep 0.1; done; [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/tttttttt-0001/retry) == 200 ]] && waitfor tttttttt-0001 done && [[ $(grep -c "^start:" "$DAILY") == 1 && $(grep -c "^end:" "$DAILY") == 1 ]] && [[ $(grep -c "tttttttt-0001 attempt 0 finished after a newer one was started: its result is dropped" "$LOG") == 1 ]] && [[ $(field tttttttt-0001 text) == "Phone note text." ]]'
+stop; fresh; start ""
 check "the page: banner for a blocked microphone, Transcribe again, purple Send, empty text, Title (optional)" 'P=$(curl -s $URL/); for w in "Settings → Site → Microphone → Allow" "Transcribe again" "Manager is offline. Tap to retry" "Already sent. Tap to send again" "Nothing yet. Tap Record and talk." "Title (optional)" "#b48cff"; do grep -qF "$w" <<<"$P" || exit 1; done'
 
 # ---- a restart picks up what was still queued
