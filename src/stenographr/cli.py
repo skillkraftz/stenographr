@@ -22,6 +22,12 @@ def _targets(video: Path, out_dir: Path, start: dt.datetime, how: str, cfg) -> l
     return [out_dir / f"{clipmod.stem_of(video)}.txt", cfg.archive / clipmod.archive_rel(video, start, how)]
 
 
+def _existing(video: Path, out_dir: Path, start: dt.datetime, how: str, cfg) -> list[Path]:
+    """Transcripts already there, under the new name (a.mp4.txt) or the old plain one (a.txt)."""
+    old = [out_dir / f"{video.stem}.txt", cfg.archive / clipmod.archive_rel(video, start, how, legacy=True)]
+    return [p for p in _targets(video, out_dir, start, how, cfg) + old if os.path.lexists(p)]
+
+
 def _manifest(cfg, log: Log, video: Path, result: str) -> None:
     """Append one line to <archive>/steno-<today>.txt. A manifest failure is logged, never fatal."""
     now = dt.datetime.now()
@@ -94,7 +100,7 @@ def cmd_clip(args) -> int:
                 raise FileNotFoundError(f"no such file: {video}")
             out_dir = Path(args.out).absolute() if args.out else video.absolute().parent
             start, how = clipmod.recording_start(video, args.recorded_at)
-            have = [p for p in _targets(video, out_dir, start, how, cfg) if os.path.lexists(p)]
+            have = _existing(video, out_dir, start, how, cfg)
             if have:                                  # one transcript per source file: refuse, say how to redo
                 failed += 1
                 rm = "rm " + " ".join(_q(p) for p in have)

@@ -19,10 +19,10 @@ Obsidian).
   steno-2026-11-09.txt                daily file, one per day, append only (clip lines and dictation sessions)
   steno.log                           error and event log, plain text
   clips/
-    clip-2026-11-08-063820.txt        archive copy of a phone (Samsung-named) video's transcript
-    clip-2025-11-27-155055_001.txt    the Samsung suffix is kept
+    clip-2026-11-08-063820.mp4.txt    archive copy of a phone (Samsung-named) video's transcript
+    clip-2025-11-27-155055_001.mp4.txt the Samsung suffix is kept
   other/
-    2026-11-08-some-talk.txt          any other video: <recording date>-<stem>
+    2026-11-08-some-talk.mp4.txt      any other video: <recording date>-<stem>.<ext>
   audio/                              the audio of every dictation session
     2026-11-09-112850-notes.opus      <session start>-<mode>.opus, mono 48 kHz Opus 96 kbps
     2026-11-10-200600-live.opus
@@ -31,20 +31,21 @@ Obsidian).
 ```
 - Files sit loose in the folder. The only subfolders are `clips/`, `other/`, `audio/` and (only if `phone` is used) `phone/`, all flat (`phone/` also holds the per-day folders of note text files).
 - Audio files are never deleted or overwritten by stenographr (a name collision gets `-2`).
-- One transcript per source file: if either its `<stem>.txt` next to the video or its archive copy
-  already exists, `clip` refuses that video, prints the `rm` command to redo it and exits 1. Nothing
+- One transcript per source file: if either its `<stem>.<ext>.txt` next to the video or its archive copy
+  already exists (or the old plain `<stem>.txt` / archive name from before names carried the extension), `clip` refuses that video, prints the `rm` command to redo it and exits 1. Nothing
   is ever overwritten and no `-2` is added. The daily file is append-only. (`srt` replaces
   its own `.srt`, see section 1.)
 
 ## 1. Clip transcripts
-- Written next to the video: `<out>/<stem>.txt` (for phone-dock, `/data/footage/clips/<date>/<stem>.txt`,
+- Written next to the video: `<out>/<stem>.<ext>.txt` (e.g. `a.mp4.txt`; for phone-dock, `/data/footage/clips/<date>/<stem>.mp4.txt`,
   beside `<stem>.mp4`).
 - A copy goes to the archive:
   - Samsung name (`YYYYMMDD_HHMMSS` then anything):
-    `clips/clip-YYYY-MM-DD-HHMMSS<suffix>.txt`, where `<suffix>` is whatever follows the timestamp in the
-    stem, as is (`20251127_155055_001.mp4` -> `clip-2025-11-27-155055_001.txt`).
-  - Anything else: `other/YYYY-MM-DD-<stem>.txt`. The date is the recording start.
-  - Same stem, different extension (`a.mp4` next to `a.mov`): the extension is added, to the archive copy and the `--out` copy alike (`other/YYYY-MM-DD-a.mov.txt`, `a.mov.txt`), so neither is refused as already transcribed. A lone file keeps the plain name.
+    `clips/clip-YYYY-MM-DD-HHMMSS<suffix>.<ext>.txt`, where `<suffix>` is whatever follows the timestamp in the
+    stem, as is (`20251127_155055_001.mp4` -> `clip-2025-11-27-155055_001.mp4.txt`).
+  - Anything else: `other/YYYY-MM-DD-<stem>.<ext>.txt`. The date is the recording start.
+  - The video's extension (lowercased) is always part of the name, in the archive copy and the `--out` copy alike (`other/YYYY-MM-DD-a.mov.txt`, `clips/clip-2025-11-27-155055.mp4.txt`, `a.mov.txt`), whether or not a same-stem sibling exists, so `a.mp4` and `a.mov` never collide and a sibling added later changes nothing.
+  - Old archives keep working: the "already transcribed" check looks for both the new name and the old plain one (`a.txt`, `other/DATE-a.txt`, `clips/clip-...txt`). Old transcripts are never renamed or re-made.
   - `notes` and `live` need a writable runtime folder (`$XDG_RUNTIME_DIR/stenographr`); if not, one line on stderr, exit 1, nothing recorded.
   The recording start is the Samsung file name, else `--recorded-at`, else the file's mtime.
 - A video with no audio stream gets a normal transcript whose body is `(no audio)`, so callers never
@@ -81,7 +82,7 @@ clip: 2026-11-09 08:40:00 · 20261109_090000 · FAILED: see steno.log
 clip: 2026-11-09 08:41:00 · 20261109_083630 · refused: already transcribed
 ```
 The word before the time is `clip` for Samsung-named videos and `other` for the rest. The time is
-when the line was written. The name is the transcript's stem, with `.ext` added when a same-stem sibling exists (`a.mov`). If writing the manifest itself fails, that is logged to `steno.log`
+when the line was written. The name is the source's full name with extension (`a.mov`). If writing the manifest itself fails, that is logged to `steno.log`
 and the run carries on (the transcript still counts).
 
 Dictation sessions, written by
