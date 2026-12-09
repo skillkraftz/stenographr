@@ -68,8 +68,8 @@ Every capture is a session block in the daily file with its audio (`<archive>/au
 
 ```sh
 $ stenographr clip 20261109_083630.mp4
-/home/me/videos/20261109_083630.txt
-$ cat 20261109_083630.txt
+/home/me/videos/20261109_083630.mp4.txt
+$ cat 20261109_083630.mp4.txt
 # 20261109_083630 · recorded 2026-11-09 08:36 · 00:25:15
 source: /home/me/videos/20261109_083630.mp4
 engine: parakeet-tdt-0.6b-v2-int8 (gpu) · transcribed 2026-11-09 08:37

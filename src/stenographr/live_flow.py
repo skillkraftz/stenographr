@@ -192,7 +192,9 @@ class LiveFlow:
         self.view.write_log(text)
         self.claude_default, self.claude_pane, self.claude_panes, notice = tmuxsend.choose_target()
         self.view.status(("Clean-up failed: this is the live text (see steno.log)" if session.clean_failed
-                          else "Clean text:") + (f" ({notice})" if notice else ""))
+                          else "Clean text:") + (f" ({notice})" if notice else "")
+                         + (" · not saved to the daily file (see steno.log)" if session.result and session.result.sess
+                            and not session.result.sess.ok else ""))
         self.view.set_claude_enabled(bool(self.claude_pane or self.claude_panes))      # no target: both disabled
         self.view.set_project(self.claude_default or "")
         self.state.go(P.REVIEW)

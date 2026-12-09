@@ -137,5 +137,20 @@ asyncio.run(main())
 check "UI: the mic dies and nothing was heard: it says the recording failed (not 'No speech heard'); New goes back to ready" 'grep -q "^NOTHING-STATUS: Recording failed, nothing heard: FAILED: recorder exited" "$W/ui.out" && grep -q "^NOTHING-PHASE: ready" "$W/ui.out"'
 unset FAKE_PW_DIE FAKE_PW_CHUNKS
 
+dfresh; mkdir -p "$W/gate" "$DAILY"        # the daily file cannot be written (a directory is in the way)
+runui2 '
+async def main():
+    app = LiveApp(cfg, log, "cpu", popup=True)
+    async with app.run_test(size=(80, 25)) as pilot:
+        await until(pilot, lambda: logtext(app) == ["one"]); go(2); go(3); await until(pilot, lambda: len(logtext(app)) == 3)
+        await click(pilot, "#stop")
+        await until(pilot, lambda: app.phase == "review")
+        print("HINT-STATUS:", status(app))
+        app.exit()
+asyncio.run(main())
+' > "$W/ui.out" 2>&1
+check "the daily file cannot be written: the review screen says the session is not in the daily file (the text is still there to copy)" 'grep -q "^HINT-STATUS: Clean text: .*not saved to the daily file" "$W/ui.out" && grep -q "ERROR live could not write" "$LOG"'
+rmdir "$DAILY" 2>/dev/null
+
 
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

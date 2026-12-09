@@ -319,6 +319,42 @@ stop; FAKE_ENGINE_FAIL= start "$FDCONF"
 check "transcribe again that works: a note that failed with X-Deliver is delivered then (it stayed not_delivered before)" '[[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/rrrrrrrr-0001/retry) == 200 ]] && waitdel rrrrrrrr-0001 sent && [[ $(wc -l < "$W/memos") == 1 && $(tail -1 "$W/memos") == *"Phone note text."* ]]'
 stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
 
+# ---- voice notes are never silently lost: a dashbeam that answers oddly, a failed save, a failed daily write
+stop; fresh; : > "$W/memos"; rm -f "$W/memos.down" "$W/memos.keys"; touch "$W/memos.weird"
+"$PY" "$PROJECT/tests/fakedashbeam.py" "$W/memos" > "$W/fd.port" & FDPID=$!
+for _ in $(seq 100); do [[ -s $W/fd.port ]] && break; sleep 0.1; done; FDPORT=$(cat "$W/fd.port")
+FDCONF="[phone]
+dashbeam_url = \"http://127.0.0.1:$FDPORT\""
+export STENO_PHONE_RETRY_SECS=0.3
+start "$FDCONF"
+postd vvvvvvvv-0001 manager odd >/dev/null
+check "dashbeam answers [] (not an object): the delivery is retried and fails, the worker thread lives on and transcribes the next note" 'waitfor vvvvvvvv-0001 done && [[ $(post "$W/fx/android.webm" vvvvvvvv-0002 audio/webm) == 200 ]] && waitfor vvvvvvvv-0002 done && waitdel vvvvvvvv-0001 not_delivered && ! grep -q "Traceback" "$W/srv.err"'
+rm -f "$W/memos.weird"; : > "$W/memos"; rm -f "$W/memos.keys"
+postd vvvvvvvv-0003 manager >/dev/null; waitdel vvvvvvvv-0003 sent
+check "the note id goes to dashbeam as the Idempotency-Key header, on the delivery and on the Send button" '[[ $(cat "$W/memos.keys") == vvvvvvvv-0003 ]] && [[ $(send vvvvvvvv-0003 idea) == 200 && $(tail -1 "$W/memos.keys") == vvvvvvvv-0003 ]]'
+unset STENO_PHONE_RETRY_SECS
+stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
+# the work loop itself: a note state that makes the delivery code raise (a bad deliver target) does not stop the worker
+stop; fresh; mkdir -p "$A/phone"
+printf '{"id": "wwwwwwww-0001", "start": "%sT10:00:00", "title": "", "seconds": 2, "audio": "audio/x.webm", "status": "done", "text": "Done text.", "error": "", "deliver": "bogus", "delivery": {"state": "pending", "tries": 0}}' "$DAY" > "$A/phone/wwwwwwww-0001.json"
+start ""
+check "a note with a bad deliver target: the worker lives on (the next note is transcribed), the bad one is not_delivered, no traceback" '[[ $(post "$W/fx/android.webm" wwwwwwww-0002 audio/webm) == 200 ]] && waitfor wwwwwwww-0002 done && waitdel wwwwwwww-0001 not_delivered && ! grep -q "Traceback" "$W/srv.err"'
+# a failed save: nothing is registered, the audio link is removed, 500; the retry really saves
+stop; fresh; start ""
+mkdir "$A/phone/.xxxxxxxx-0001.tmp"                # the state file cannot be written (a directory is in the way)
+check "the note state cannot be saved: 500, no audio kept, no note listed, nothing queued" '[[ $(post "$W/fx/android.webm" xxxxxxxx-0001 audio/webm "Lost" ) == 500 ]] && [[ -z $(ls "$A/audio") && -z $(field xxxxxxxx-0001 status) && -z $(ls -A "$A/phone" | grep -E "\.upload$|\.json$") ]] && grep -q "ERROR xxxxxxxx-0001 upload not saved" "$LOG"'
+rmdir "$A/phone/.xxxxxxxx-0001.tmp"
+check "the same id sent again after the failure really saves it: 200, audio kept, state file, transcribed, one block" '[[ $(post "$W/fx/android.webm" xxxxxxxx-0001 audio/webm "Lost") == 200 ]] && waitfor xxxxxxxx-0001 done && [[ $(ls "$A/audio" | wc -l) == 1 && -f $A/phone/xxxxxxxx-0001.json && $(grep -c "^start:" "$DAILY") == 1 ]]'
+# a failed daily write: the note says so and is retried
+stop; fresh; start ""
+mkdir -p "$DAILY"                                   # the daily file cannot be written (a directory is in the way)
+post "$W/fx/android.webm" yyyyyyyy-0001 audio/webm "Not in daily" >/dev/null; waitfor yyyyyyyy-0001 done
+check "the daily file cannot be written: the note is done but marked not in the daily file (list: daily false), logged" '[[ $(field yyyyyyyy-0001 text) == "Phone note text." && $(field yyyyyyyy-0001 daily) == False ]] && grep -q "ERROR yyyyyyyy-0001 could not write the daily file" "$LOG"'
+check "the page says it: done, not in the daily file" 'curl -s $URL/ | grep -q "Not in the daily file"'
+rmdir "$DAILY"
+check "once the daily file can be written the worker writes the block by itself (retried), exactly once, and the note says daily true" 'for _ in $(seq 100); do [[ -f $DAILY ]] && break; sleep 0.2; done; sleep 1; [[ $(grep -c "^start:" "$DAILY") == 1 ]] && grep -q "Phone note text\." "$DAILY" && [[ $(field yyyyyyyy-0001 daily) == True ]]'
+stop
+
 # ---- Host / Origin check, worker niceness
 stop; fresh; start ""
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
