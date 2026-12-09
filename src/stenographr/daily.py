@@ -4,7 +4,7 @@
   <text>
   end: 2026-11-09 10:00:42 · 42s · ok
 
-Append only (each write opens the file for append and closes it; all writers share one lock). Clip/other pointer lines live in the same file (written by `clip`); sessions never touch them, and
+Append only, except `replace_failed_block` (a phone note's FAILED block) (each write opens the file for append and closes it; all writers share one lock). Clip/other pointer lines live in the same file (written by `clip`); sessions never touch them, and
 a pointer line that lands inside an open block does not end it (see parse_sessions). Every line is ONE write() call
 (append_line), so lines from different writers never get mixed inside a line.
 """

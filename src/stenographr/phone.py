@@ -207,13 +207,19 @@ class Store:
         self.notes: dict[str, dict] = {}
         self._started = False
         self.dir.mkdir(parents=True, exist_ok=True)
+        unreadable = False
         for f in sorted(self.dir.glob("*.json")):
             try:
                 n = json.loads(f.read_text())
                 n["start"] = dt.datetime.fromisoformat(n["start"]).isoformat()
                 self.notes[n["id"]] = n
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                self.log.error(NAME, f"unreadable note state {f.name}: ignored")
+                unreadable = True
+                try:
+                    f.rename(f.with_suffix(".json.bad"))         # kept for a look; not read again
+                except OSError:
+                    pass
+                self.log.error(NAME, f"unreadable note state {f.name}: set aside, its audio is looked for")
                 continue
             n.setdefault("status_at", time.time())
             for k, default in (("title", ""), ("seconds", 0), ("text", ""), ("error", "")):
@@ -223,14 +229,40 @@ class Store:
                 # no (or an unknown) status: text means it was finished; none means it has to be done (the audio is kept)
                 n["status"] = "done" if str(n["text"]).strip() else "queued"
                 self.log.error(NAME, f"note state {f.name} has no valid status: treated as {n['status']}")
+        if unreadable:
+            self._recover_orphans()
         for n in sorted(self.notes.values(), key=lambda n: n["start"]):
             if n["status"] in ("queued", "working"):     # the server stopped before it finished: do it again
                 n["status"] = "queued"
                 self.q.put(n["id"])
 
+    def _recover_orphans(self) -> None:
+        """Phone audio that no note state points to (its state file was unreadable, e.g. empty after a power cut): a new
+        queued note for each, so it is transcribed again. The audio is never touched."""
+        known = {n["audio"] for n in self.notes.values()}
+        for a in sorted((self.cfg.archive / "audio").glob(f"*-{NAME}*.*")):
+            rel = f"audio/{a.name}"
+            m = re.match(rf"(\d{{4}}-\d\d-\d\d-\d{{6}})-{NAME}(-\d+)?\.", a.name)
+            if rel in known or not m:
+                continue
+            start = dt.datetime.strptime(m.group(1), "%Y-%m-%d-%H%M%S")
+            nid = f"recovered-{a.stem}"[:64]
+            n = {"id": nid, "start": start.isoformat(), "title": "", "seconds": 0, "audio": rel, "status": "queued",
+                 "text": "", "error": "", "saved": start.isoformat(), "status_at": time.time()}
+            try:
+                self._save(n)
+            except OSError as e:
+                self.log.error(nid, f"could not save the recovered note: {type(e).__name__}: {e}")
+                continue
+            self.notes[nid] = n
+            self.log.info(nid, f"found {rel} without a note state: queued to be transcribed again")
+
     def _save(self, n: dict) -> None:
         tmp = self.dir / f".{n['id']}.tmp"
-        tmp.write_text(json.dumps(n), encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(n))
+            f.flush()
+            os.fsync(f.fileno())                         # after a power cut the state is whole, not empty
         os.replace(tmp, self.dir / f"{n['id']}.json")
 
     def update(self, nid: str, **kw) -> None:

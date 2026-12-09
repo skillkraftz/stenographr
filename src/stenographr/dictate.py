@@ -119,20 +119,24 @@ def _live(cfg, log: Log, requested: str, name: str, mode: str, where: str, targe
             """The only writer of the encoder: everything the recorder sends reaches the .opus, whatever the model does.
             The mono 48 kHz frames go on to the loop through `q`."""
             fd, rest = proc.stdout.fileno(), b""
-            while True:
-                try:
-                    b = os.read(fd, 65536)
-                except OSError:
-                    b = b""
-                if not b:
-                    q.put(None)
-                    return
-                rest += b
-                k = len(rest) // 8 * 8                       # whole stereo float32 frames only
-                data, rest = rest[:k], rest[k:]
-                mono = channel_of(data, cfg.channel)         # 48 kHz, the voice channel
-                enc.write(mono.tobytes())
-                q.put(mono)
+            try:
+                while True:
+                    try:
+                        b = os.read(fd, 65536)
+                    except OSError:
+                        b = b""
+                    if not b:
+                        return
+                    rest += b
+                    k = len(rest) // 8 * 8                       # whole stereo float32 frames only
+                    data, rest = rest[:k], rest[k:]
+                    mono = channel_of(data, cfg.channel)         # 48 kHz, the voice channel
+                    enc.write(mono.tobytes())
+                    q.put(mono)
+            except Exception as e:                           # noqa: BLE001 - the loop must still end
+                log.error(name, f"recorder pump: {type(e).__name__}: {e}")
+            finally:
+                q.put(None)                                  # always: without it the loop below waits for audio forever
 
         pump_thread = threading.Thread(target=pump, daemon=True)
         pump_thread.start()

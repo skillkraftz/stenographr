@@ -394,5 +394,11 @@ check "demo: the list has notes of every kind (done, sent, working, queued, fail
 check "demo: Send to manager works, and fails like a dashbeam that is down for the note titled Send will fail" '[[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"tag\":\"manager\"}" $URL/api/notes/demo-note-0002/send) == 200 && $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"tag\":\"manager\"}" $URL/api/notes/demo-note-0011/send) == 502 ]]'
 check "demo: the page knows ?state= (empty, recording, mic-error, pending, sending, send-error, send-armed, copied)" '[[ $(curl -s "$URL/?state=empty" | grep -c "STATE === ") -ge 8 ]]'
 stop
+# an unreadable state file (empty after a power cut): its audio is found again and transcribed, one block
+stop; fresh; start ""
+post "$W/fx/android.webm" yyyyyyyy-0001 audio/webm "Cut" >/dev/null; waitfor yyyyyyyy-0001 done; stop
+: > "$A/phone/yyyyyyyy-0001.json"; rm -f "$DAILY"
+start ""
+check "an empty note state file: set aside as .json.bad, the audio becomes a queued note and is transcribed, audio untouched" '[[ -f $A/phone/yyyyyyyy-0001.json.bad && $(ls "$A/audio" | wc -l) == 1 ]] && ID=$(curl -s $URL/api/notes | "$PY" -c "import sys,json; print(json.load(sys.stdin)[0][\"id\"])") && [[ $ID == recovered-* ]] && waitfor "$ID" done && [[ $(grep -c "^start:" "$DAILY") == 1 ]]'
 
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

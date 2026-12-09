@@ -53,7 +53,7 @@ Every capture is a session block in the daily file with its audio (`<archive>/au
 
 ## notes
 
-`stenographr notes` (alias `steno`) dictates in the terminal until Ctrl+C: each sentence is printed and appended at once to
+`stenographr notes` (you can add `alias steno='stenographr notes'`) dictates in the terminal until Ctrl+C: each sentence is printed and appended at once to
 `steno-YYYY-MM-DD.txt` (in a git repo: `<repo root>/steno/`, added to `.gitignore`) and to the daily file. Timestamps go only into those files. `notes` and `live` need a writable `$XDG_RUNTIME_DIR/stenographr`; if not, one line on stderr and exit 1.
 
 ![notes: terminal and the resulting file](docs/img/notes-session.png)
