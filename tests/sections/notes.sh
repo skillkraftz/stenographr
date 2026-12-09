@@ -112,4 +112,12 @@ check "runtime dir unusable (notes): exit 1, ONE line, no traceback, nothing rec
 XDG_RUNTIME_DIR=$W/notafolder steno live --popup --headless --device cpu > "$W/o" 2> "$W/e"; echo $? > "$W/rc"
 check "runtime dir unusable (live): exit 1, one line, no traceback" '[[ $(cat "$W/rc") == 1 && $(grep -c . "$W/e") == 1 ]] && ! grep -q Traceback "$W/e"'
 
+# the recorder pump thread dies (the encoder raises): the session still ends on Ctrl+C instead of waiting forever
+dfresh; mkdir -p "$W/sc"
+printf 'import stenographr.audio as a\ndef _boom(self, b): raise RuntimeError("boom")\na.Encoder.write = _boom\n' > "$W/sc/sitecustomize.py"
+nstart "$ND" PYTHONPATH="$W/sc:$PYTHONPATH" FAKE_PW_CHUNKS=1; sleep 1.5; kill -INT $NP; ok_end=0
+for _ in $(seq 100); do kill -0 $NP 2>/dev/null || { ok_end=1; break; }; sleep 0.1; done
+[[ $ok_end == 0 ]] && kill -KILL $NP 2>/dev/null; wait $NP 2>/dev/null
+check "the recorder pump dies: the session ends and the daily file gets an end line (no endless wait)" '[[ $ok_end == 1 ]] && grep -q "recorder pump: RuntimeError: boom" "$LOG" && grep -q "^end:" "$DAILY"'
+
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]
