@@ -187,6 +187,57 @@ def cmd_phone(args) -> int:
     return phone.run(cfg, log, args.device or _dictation_device(cfg), args.port, _version())
 
 
+def cmd_words(args) -> int:
+    from . import words as wordsmod
+    cfg, log = _cfg_log(args)
+    if not _archive_ok(cfg):
+        return 1
+    if args.export and not args.find:
+        print("stenographr: --export needs --find WORD", file=sys.stderr)
+        return 2
+    if args.output and not args.audio:
+        print("stenographr: -o needs an AUDIO file", file=sys.stderr)
+        return 2
+    if not (args.audio or args.index or args.find or args.backfill):
+        print("stenographr: nothing to do: give an AUDIO file, --index, --find WORD or --backfill", file=sys.stderr)
+        return 2
+    device, rc = args.device or _dictation_device(cfg), 0
+    if args.audio:
+        audio = Path(args.audio)
+        out = Path(args.output) if args.output else wordsmod.default_out(audio)
+        try:
+            if not audio.is_file():
+                raise FileNotFoundError(f"no such file: {audio}")
+            if out.suffix != ".json":
+                raise OSError(f"{out}: the output must be a .json file")
+            print(wordsmod.make_words(cfg, log, Engines(cfg, log), audio, out, device))
+        except Exception as e:                           # noqa: BLE001
+            log.error(audio.name, f"words: {type(e).__name__}: {e}")
+            print(f"stenographr: {audio.name}: {e}", file=sys.stderr)
+            return 1
+    if args.backfill:
+        rc = wordsmod.backfill(cfg, log, device)
+    if args.index or args.backfill:
+        done, skipped = wordsmod.index(cfg.archive)
+        print(f"indexed {done} new, {skipped} already in {wordsmod.db_path(cfg.archive)}", file=sys.stderr)
+    if args.find:
+        try:
+            hits = wordsmod.find(cfg.archive, args.find)
+        except (OSError, ValueError) as e:
+            print(f"stenographr: {e}", file=sys.stderr)
+            return 1
+        for h in hits:
+            print(wordsmod.hit_line(h))
+        if not hits:
+            print(f"stenographr: no hits for {args.find!r}", file=sys.stderr)
+            return 1
+        if args.export:
+            n = wordsmod.export(cfg.archive, hits, args.find, Path(args.export), pad_before=args.pad_before, pad_after=args.pad_after, raw=args.raw, snapped=args.snap)
+            print(f"cut {n} of {len(hits)} into {args.export}", file=sys.stderr)
+            rc = rc or (0 if n == len(hits) else 1)
+    return rc
+
+
 def cmd_update(args) -> int:
     from . import update
     return update.update()
@@ -258,6 +309,19 @@ def main(argv: list[str] | None = None) -> int:
     ph.add_argument("--device", choices=["cpu", "gpu", "auto"], help="default: cpu (config [device] device overrides)")
     ph.add_argument("--demo", action="store_true", help="serve the page with made-up notes (for screenshots); touches no config, archive or service")
     ph.set_defaults(fn=cmd_phone)
+    w = sub.add_parser("words", help="word timings of a memo (AUDIO -> <stem>.words.json), a search index over them, and cutting words out")
+    w.add_argument("audio", nargs="?", help="audio file; writes <stem>.words.json next to it")
+    w.add_argument("-o", "--output", help="with AUDIO: write the .json here instead")
+    w.add_argument("--index", action="store_true", help="add the new .words.json files of <archive>/audio to <archive>/words.sqlite")
+    w.add_argument("--find", metavar="WORD", help="print every hit: memo, start-end seconds, context")
+    w.add_argument("--export", metavar="DIR", help="with --find: cut each hit into a wav in DIR (the word padded by --pad-before/--pad-after, 15 ms fades)")
+    w.add_argument("--raw", action="store_true", help="with --export: cut exactly on the word times (no padding, no snapping), for comparing; files end in -raw")
+    w.add_argument("--snap", action="store_true", help="with --export: also move each edge of the padded cut to the quietest point within 100 ms (off by default: it lost hits)")
+    w.add_argument("--pad-before", type=float, default=0.2, metavar="SEC", help="with --export: seconds added before the word (default 0.2)")
+    w.add_argument("--pad-after", type=float, default=0.3, metavar="SEC", help="with --export: seconds added after the word (default 0.3)")
+    w.add_argument("--backfill", action="store_true", help="word times for every memo in <archive>/audio that has none (phone/live/type/notes only), then --index")
+    w.add_argument("--device", choices=["cpu", "gpu", "auto"], help="default: cpu (config [device] device overrides)")
+    w.set_defaults(fn=cmd_words)
     u = sub.add_parser("update", help="git pull --ff-only the source checkout (clean main only); reinstall if pyproject changed")
     u.set_defaults(fn=cmd_update)
     args = ap.parse_args(argv)

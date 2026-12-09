@@ -65,6 +65,18 @@ class FakeEngine:
         return out
 
 
+    def transcribe_words(self, audio: np.ndarray) -> list[dict]:
+        """transcribe_long, each segment also with "words": its text split on spaces, spread evenly over the segment
+        (the last word ends 10% early, so there is a gap)."""
+        segs = self.transcribe_long(audio)
+        for s in segs:
+            ws = s["text"].split()
+            step = (s["end"] - s["start"]) / max(len(ws), 1)
+            s["words"] = [{"w": w, "s": round(s["start"] + i * step, 3), "e": round(s["start"] + (i + 0.9) * step, 3)}
+                          for i, w in enumerate(ws)]
+        return segs
+
+
 class FakeStream:
     """One segment per FAKE_ENGINE_SECONDS of audio fed; flush() emits a remainder longer than 0.5 s."""
 

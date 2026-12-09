@@ -27,6 +27,10 @@ class Engine(Protocol):
         (unlike `stream`, which cuts at every short pause). Used for the clean text when a live session ends."""
         ...
 
+    def transcribe_words(self, audio: np.ndarray) -> list[Segment]:
+        """transcribe_long, each segment also with "words": [{"w", "s", "e"}] (seconds from the start of `audio`)."""
+        ...
+
 
 class Streamer(Protocol):
     """Live audio in (16 kHz mono float32, any chunk size); finished, transcribed segments out as soon
