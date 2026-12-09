@@ -372,10 +372,11 @@ Find and cut any word said in a memo. Local only (nothing leaves the machine, no
 - `words --index`: `<archive>/words.sqlite`, tables `memos(memo, audio, mtime)` and `words(word, memo, start, end, text_context)` (word lowercased, edge punctuation
   stripped; context = 4 words each side). Reads every `<archive>/audio/*.words.json`; a file already indexed (same mtime) is skipped, a changed one is replaced. No engine is loaded.
 - `words --find WORD`: one line per hit, `<memo>  <start>–<end>  "… context …"` (seconds into the memo, no time of day); case and punctuation of WORD ignored. Exit 1 when there are no hits or no index.
-- `words --find WORD --export DIR`: one `<word>-<memo>-<start ms>.wav` per hit (mono 16-bit), cut by ffmpeg from the memo audio. Each boundary moves to the quietest
-  10 ms frame within ±100 ms of the word time (a cut that would end up under 40 ms keeps the raw times), with 15 ms fades in and out. `--raw` cuts on the raw times, to compare. An existing file in DIR is left as it is.
+- `words --find WORD --export DIR`: one `<word>-<memo>-<start ms>.wav` per hit (mono 16-bit), cut by ffmpeg from the memo audio. The word is **padded**
+  by `--pad-before` (default 0.2 s) and `--pad-after` (0.3 s), clamped to the audio (measured on real memos: the model's word times are tight and
+  cuts on them clip words; padded cuts include a little of the neighbouring words), then each edge of the padded window moves to the quietest 10 ms frame within ±100 ms (a cut that would end up under 40 ms keeps the unsnapped window), with 15 ms fades in and out. `--raw` cuts exactly on the word times (no padding, no snapping), file names end in `-raw`, to compare. An existing file in DIR is left as it is.
 - `words --backfill`: `.words.json` for every file in `<archive>/audio/` named `*-phone|live|type|notes[-n].<ext>` that has none (Andy's own voice only; never calls, audiobooks or music, which are not in `audio/`), then `--index`. A failing memo is logged and skipped (exit 1 at the end).
-- Device: CPU unless config says otherwise (`--device`), GPU falls back to CPU as everywhere. Word times are ±80–160 ms (80 ms frames), enough for a search and, with the snap, for cutting.
+- Device: CPU unless config says otherwise (`--device`), GPU falls back to CPU as everywhere. Word times are ±80–160 ms (80 ms frames), enough for a search; cutting needs the padding above.
 - Decision: `docs/decisions/2026-12-09-words.md`.
 
 ## Other decisions

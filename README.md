@@ -90,7 +90,7 @@ refused with the `rm` to redo it (exit 1), nothing is overwritten. Transcripts a
 
 `stenographr words AUDIO` writes the time of every word to `AUDIO-stem.words.json` next to the file. `words --index` collects them in `<archive>/words.sqlite`,
 `words --find money` lists every time you said it (memo, seconds, context), and `words --find money --export ~/cuts` cuts each one into a wav
-(edges snapped to the quietest point within 100 ms, 15 ms fades). `words --backfill` does all your phone/live/notes memos. Local only; the audio is never changed; the json and sqlite files can be rebuilt.
+(padded 0.2 s before and 0.3 s after, edges snapped to the quietest point within 100 ms, 15 ms fades; `--pad-before`/`--pad-after` change it, `--raw` cuts on the exact word times). `words --backfill` does all your phone/live/notes memos. Local only; the audio is never changed; the json and sqlite files can be rebuilt.
 
 ## keybinding
 

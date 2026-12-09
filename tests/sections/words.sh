@@ -77,8 +77,14 @@ steno words --find money --export "$W/cuts" > "$W/e.out" 2> "$W/e.err"; echo $? 
 check "--export: one wav per hit, named word-memo-ms, in DIR" '[[ $(cat "$W/rc") == 0 && $(ls "$W/cuts" | wc -l) == 4 ]] && [[ -f $W/cuts/money-2026-12-05-125947-phone-0015000.wav || -n $(ls "$W/cuts" | grep "^money-2026-12-05-125947-phone-001[45]") ]]'
 dur() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1"; }
 f1=$(ls "$W/cuts"/money-2026-12-06-090000-live-* | head -1)
-check "a cut is about one word long (a quarter of 3 s = 0.75 s, +-0.2)" '"$PY" -c "import sys;d=float(sys.argv[1]);assert 0.5<d<0.95,d" "$(dur "$f1")"'
+check "a cut is the word (0.675 s) plus 0.2 before (clamped at 0) and 0.3 after, snapped by up to 0.1 each way: 0.75-1.3 s" '"$PY" -c "import sys;d=float(sys.argv[1]);assert 0.75<d<1.3,d" "$(dur "$f1")"'
 check "the cuts are mono pcm wav" '[[ $(ffprobe -v error -show_entries stream=codec_name,channels -of csv=p=0 "$f1") == pcm_s16le,1 ]]'
+steno words --find money --export "$W/cuts-raw" --raw > /dev/null 2>&1
+fr=$(ls "$W/cuts-raw"/money-2026-12-06-090000-live-*-raw.wav | head -1)
+check "--raw: exactly the word (0.675 s), files end in -raw" '[[ $(ls "$W/cuts-raw" | wc -l) == 4 ]] && "$PY" -c "import sys;d=float(sys.argv[1]);assert 0.66<d<0.69,d" "$(dur "$fr")"'
+steno words --find money --export "$W/cuts-pad" --pad-before 0 --pad-after 0.05 > /dev/null 2>&1
+fp=$(ls "$W/cuts-pad"/money-2026-12-06-090000-live-* | head -1)
+check "--pad-before / --pad-after change the margins (0 and 0.05: about 0.7 s)" '"$PY" -c "import sys;d=float(sys.argv[1]);assert 0.6<d<0.85,d" "$(dur "$fp")"'
 steno words --find money --export "$W/cuts" > /dev/null 2> "$W/e.err"
 check "--export again: existing cuts are left as they are, none added" '[[ $(ls "$W/cuts" | wc -l) == 4 ]] && grep -q "exists" "$W/e.err"'
 check "the audio is still untouched" '[[ $(sum_audio | grep -v notes) == "$BEFORE" ]]'
@@ -102,8 +108,12 @@ w=wave.open(sys.argv[1]);a=np.frombuffer(w.readframes(w.getnframes()),dtype=\"<i
 for t in (0.95,1.0,1.08): assert 1.0<=snap(a,t)<=1.04, (t,snap(a,t))
 assert abs(snap(a,1.5)-1.5)<=0.1 and snap(a,1.5)!=snap(a,0.5)
 z=np.zeros(32000,dtype=np.float32); assert abs(snap(z,1.0)-1.0)<=0.005
-assert cut_bounds(a,0.95,1.9)!=(0.95,1.9) and cut_bounds(a,0.95,1.9,snapped=False)==(0.95,1.9)
-assert cut_bounds(a,1.0,1.01)==(1.0,1.01)
+assert cut_bounds(a,0.95,1.9,raw=True)==(0.95,1.9)
+x,y=cut_bounds(a,0.95,1.5); assert 0.65<=x<=0.85 and 1.7<=y<=1.9, (x,y)
+x,y=cut_bounds(a,0.95,1.9); assert 0.65<=x<=0.85 and 1.9<=y<=2.0, (x,y)
+x,y=cut_bounds(a,0.95,1.5,0.5,0.0); assert 0.35<=x<=0.55 and 1.4<=y<=1.6, (x,y)
+x,y=cut_bounds(a,0.05,0.5); assert x>=0.0 and 0.5<y<=0.9
+assert cut_bounds(a,1.0,1.01,0,0)==(1.0,1.01)
 "'
 echo "x" > /dev/null
 

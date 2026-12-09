@@ -22,6 +22,7 @@ from .runner import Engines, transcribe_audio
 FRAME = 0.08               # the model's frame step; the duration of a token when the model gives none
 SNAP_RADIUS = 0.1          # a cut boundary moves to the quietest point within this many seconds
 FADE = 0.015
+PAD_BEFORE, PAD_AFTER = 0.2, 0.3   # export margins around the word times (words clip without them)
 SUFFIX = ".words.json"
 CONTEXT = 4                # words of context each side in the index
 # Andy's own voice: phone/live/type/notes memos (audio/<start>-<mode>[-n].<ext>); never calls, audiobooks or music
@@ -186,14 +187,22 @@ def snap(audio: np.ndarray, t: float, sr: int = clipmod.SR, radius: float = SNAP
     return float(centres[best[np.argmin(np.abs(centres[best] - t))]])
 
 
-def cut_bounds(audio: np.ndarray, start: float, end: float, snapped: bool = True) -> tuple[float, float]:
-    if not snapped:
+def cut_bounds(audio: np.ndarray, start: float, end: float, pad_before: float = PAD_BEFORE, pad_after: float = PAD_AFTER,
+               raw: bool = False) -> tuple[float, float]:
+    """The cut for a word at start-end. raw: exactly those times. Else the window is widened by the pads (the model's word
+    times are tight: measured, raw cuts clip words), clamped to the audio, and each edge of that window then moves to the
+    quietest point within +-100 ms."""
+    if raw:
         return start, end
-    a, b = snap(audio, start), snap(audio, end)
-    return (a, b) if b - a >= 0.04 else (start, end)
+    total = len(audio) / clipmod.SR
+    a0, b0 = max(0.0, start - pad_before), min(total, end + pad_after)
+    a, b = snap(audio, a0), snap(audio, b0)
+    a, b = max(0.0, a), min(total, b)
+    return (a, b) if b - a >= 0.04 else (a0, b0)
 
 
-def export(archive: Path, hits: list[dict], word: str, out_dir: Path, snapped: bool = True) -> int:
+def export(archive: Path, hits: list[dict], word: str, out_dir: Path, pad_before: float = PAD_BEFORE,
+           pad_after: float = PAD_AFTER, raw: bool = False) -> int:
     """One wav per hit in `out_dir`, cut from the memo audio (never touched). Returns how many were written."""
     out_dir.mkdir(parents=True, exist_ok=True)
     cache: tuple[str, np.ndarray] | None = None
@@ -209,11 +218,10 @@ def export(archive: Path, hits: list[dict], word: str, out_dir: Path, snapped: b
             src = cands[0]
         if cache is None or cache[0] != str(src):
             cache = (str(src), clipmod.extract_audio(src))
-        a, b = cut_bounds(cache[1], h["start"], h["end"], snapped)
-        a = max(a, 0.0)
+        a, b = cut_bounds(cache[1], h["start"], h["end"], pad_before, pad_after, raw)
         d = b - a
         f = min(FADE, d / 3)
-        out = out_dir / f"{norm(word) or 'word'}-{h['memo']}-{int(round(a * 1000)):07d}.wav"
+        out = out_dir / f"{norm(word) or 'word'}-{h['memo']}-{int(round(a * 1000)):07d}{'-raw' if raw else ''}.wav"
         if out.exists():
             print(f"stenographr: {out.name}: exists; left as it is", file=sys.stderr)
             continue
