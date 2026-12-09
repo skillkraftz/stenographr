@@ -188,21 +188,23 @@ def snap(audio: np.ndarray, t: float, sr: int = clipmod.SR, radius: float = SNAP
 
 
 def cut_bounds(audio: np.ndarray, start: float, end: float, pad_before: float = PAD_BEFORE, pad_after: float = PAD_AFTER,
-               raw: bool = False) -> tuple[float, float]:
+               raw: bool = False, snapped: bool = False) -> tuple[float, float]:
     """The cut for a word at start-end. raw: exactly those times. Else the window is widened by the pads (the model's word
-    times are tight: measured, raw cuts clip words), clamped to the audio, and each edge of that window then moves to the
-    quietest point within +-100 ms."""
+    times are tight: measured, raw cuts clip words) and clamped to the audio; with `snapped` each edge of that window then
+    moves to the quietest point within +-100 ms (off by default: measured, it lost hits in running speech)."""
     if raw:
         return start, end
     total = len(audio) / clipmod.SR
     a0, b0 = max(0.0, start - pad_before), min(total, end + pad_after)
+    if not snapped:
+        return a0, b0
     a, b = snap(audio, a0), snap(audio, b0)
     a, b = max(0.0, a), min(total, b)
     return (a, b) if b - a >= 0.04 else (a0, b0)
 
 
 def export(archive: Path, hits: list[dict], word: str, out_dir: Path, pad_before: float = PAD_BEFORE,
-           pad_after: float = PAD_AFTER, raw: bool = False) -> int:
+           pad_after: float = PAD_AFTER, raw: bool = False, snapped: bool = False) -> int:
     """One wav per hit in `out_dir`, cut from the memo audio (never touched). Returns how many were written."""
     out_dir.mkdir(parents=True, exist_ok=True)
     cache: tuple[str, np.ndarray] | None = None
@@ -218,7 +220,7 @@ def export(archive: Path, hits: list[dict], word: str, out_dir: Path, pad_before
             src = cands[0]
         if cache is None or cache[0] != str(src):
             cache = (str(src), clipmod.extract_audio(src))
-        a, b = cut_bounds(cache[1], h["start"], h["end"], pad_before, pad_after, raw)
+        a, b = cut_bounds(cache[1], h["start"], h["end"], pad_before, pad_after, raw, snapped)
         d = b - a
         f = min(FADE, d / 3)
         out = out_dir / f"{norm(word) or 'word'}-{h['memo']}-{int(round(a * 1000)):07d}{'-raw' if raw else ''}.wav"

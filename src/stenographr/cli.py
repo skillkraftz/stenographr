@@ -232,7 +232,7 @@ def cmd_words(args) -> int:
             print(f"stenographr: no hits for {args.find!r}", file=sys.stderr)
             return 1
         if args.export:
-            n = wordsmod.export(cfg.archive, hits, args.find, Path(args.export), pad_before=args.pad_before, pad_after=args.pad_after, raw=args.raw)
+            n = wordsmod.export(cfg.archive, hits, args.find, Path(args.export), pad_before=args.pad_before, pad_after=args.pad_after, raw=args.raw, snapped=args.snap)
             print(f"cut {n} of {len(hits)} into {args.export}", file=sys.stderr)
             rc = rc or (0 if n == len(hits) else 1)
     return rc
@@ -314,8 +314,9 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("-o", "--output", help="with AUDIO: write the .json here instead")
     w.add_argument("--index", action="store_true", help="add the new .words.json files of <archive>/audio to <archive>/words.sqlite")
     w.add_argument("--find", metavar="WORD", help="print every hit: memo, start-end seconds, context")
-    w.add_argument("--export", metavar="DIR", help="with --find: cut each hit into a wav in DIR (the word padded by --pad-before/--pad-after, each edge snapped to the quietest point within 100 ms, 15 ms fades)")
+    w.add_argument("--export", metavar="DIR", help="with --find: cut each hit into a wav in DIR (the word padded by --pad-before/--pad-after, 15 ms fades)")
     w.add_argument("--raw", action="store_true", help="with --export: cut exactly on the word times (no padding, no snapping), for comparing; files end in -raw")
+    w.add_argument("--snap", action="store_true", help="with --export: also move each edge of the padded cut to the quietest point within 100 ms (off by default: it lost hits)")
     w.add_argument("--pad-before", type=float, default=0.2, metavar="SEC", help="with --export: seconds added before the word (default 0.2)")
     w.add_argument("--pad-after", type=float, default=0.3, metavar="SEC", help="with --export: seconds added after the word (default 0.3)")
     w.add_argument("--backfill", action="store_true", help="word times for every memo in <archive>/audio that has none (phone/live/type/notes only), then --index")
