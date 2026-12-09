@@ -27,6 +27,8 @@ Obsidian).
     2026-11-09-112850-notes.opus      <session start>-<mode>.opus, mono 48 kHz Opus 96 kbps
     2026-11-10-200600-live.opus
     2026-11-18-101530-phone.webm      a phone note, as the phone sent it (.webm Android, .m4a iPhone)
+    2026-11-18-101530-phone.words.json  `words`: word times of that memo (derived, can be rebuilt)
+  words.sqlite                        `words --index`: the search index over the .words.json files (derived, can be rebuilt)
   phone/                              `phone` only: one <note id>.json per note (status, text) and a YYYY-MM-DD/ folder per day with each note as .txt, see section 7
 ```
 - Files sit loose in the folder. The only subfolders are `clips/`, `other/`, `audio/` and (only if `phone` is used) `phone/`, all flat (`phone/` also holds the per-day folders of note text files).
@@ -357,6 +359,24 @@ Built: dictate on the phone, the note and its audio land here. A web server insi
   for lack of operator rights it prints `sudo tailscale set --operator=$USER` and exits 1. `phone --install` / `--remove`: a systemd user service `stenographr-phone.service` (opt-in; `Restart=on-failure`, 10 s apart, so a /data that is not mounted yet is retried).
 - Not built: authentication, notes older than yesterday in the page (they are in the daily file).
 - Decision: `docs/decisions/2026-11-18-phone-notes.md`.
+
+## 8. `stenographr words`
+
+Find and cut any word said in a memo. Local only (nothing leaves the machine, nothing goes in git); the audio is only read, never changed.
+
+- `words AUDIO [-o out.json]`: transcribes AUDIO through the same long-audio path as a transcript (`transcribe_words` = `transcribe_long` plus
+  the tokens) and writes `<stem>.words.json` next to it (atomically; replaces an older one). `-o` must name a `.json` and never the audio itself. Shape:
+  `{"audio": <path>, "engine", "duration", "words": [{"w": "money,", "s": 12.48, "e": 12.88}]}`, seconds from the start of the file, the word as the model
+  wrote it (case, punctuation). A **word** starts at a token that begins with a space; later tokens (pieces, punctuation) join it. Start = that token's time,
+  end = the last word piece's time + its duration (punctuation does not stretch it), never later than the next word's start or the end of its chunk.
+- `words --index`: `<archive>/words.sqlite`, tables `memos(memo, audio, mtime)` and `words(word, memo, start, end, text_context)` (word lowercased, edge punctuation
+  stripped; context = 4 words each side). Reads every `<archive>/audio/*.words.json`; a file already indexed (same mtime) is skipped, a changed one is replaced. No engine is loaded.
+- `words --find WORD`: one line per hit, `<memo>  <start>–<end>  "… context …"` (seconds into the memo, no time of day); case and punctuation of WORD ignored. Exit 1 when there are no hits or no index.
+- `words --find WORD --export DIR`: one `<word>-<memo>-<start ms>.wav` per hit (mono 16-bit), cut by ffmpeg from the memo audio. Each boundary moves to the quietest
+  10 ms frame within ±100 ms of the word time (a cut that would end up under 40 ms keeps the raw times), with 15 ms fades in and out. `--raw` cuts on the raw times, to compare. An existing file in DIR is left as it is.
+- `words --backfill`: `.words.json` for every file in `<archive>/audio/` named `*-phone|live|type|notes[-n].<ext>` that has none (Andy's own voice only; never calls, audiobooks or music, which are not in `audio/`), then `--index`. A failing memo is logged and skipped (exit 1 at the end).
+- Device: CPU unless config says otherwise (`--device`), GPU falls back to CPU as everywhere. Word times are ±80–160 ms (80 ms frames), enough for a search and, with the snap, for cutting.
+- Decision: `docs/decisions/2026-12-09-words.md`.
 
 ## Other decisions
 Design decisions are one file each in `docs/decisions/` (index: `docs/DECISIONS.md`).

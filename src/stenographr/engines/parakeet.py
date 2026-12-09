@@ -121,7 +121,7 @@ class ParakeetEngine:
         drain()
         return segs
 
-    def _decode(self, batch: list[tuple[float, np.ndarray]]) -> list[dict]:
+    def _decode(self, batch: list[tuple[float, np.ndarray]], words: bool = False) -> list[dict]:
         streams = []
         for _, samples in batch:
             st = self.rec.create_stream()
@@ -132,7 +132,13 @@ class ParakeetEngine:
         for (start, samples), st in zip(batch, streams):
             text = st.result.text.strip()
             if text:
-                out.append({"start": start, "end": start + len(samples) / SR, "text": text})
+                seg = {"start": start, "end": start + len(samples) / SR, "text": text}
+                if words:                                 # word times from the tokens, shifted to the file's clock
+                    from ..words import words_from_tokens
+                    r = st.result
+                    seg["words"] = words_from_tokens(list(r.tokens), list(r.timestamps), list(getattr(r, "durations", [])),
+                                                     start, seg["end"])
+                out.append(seg)
         return out
 
     def transcribe(self, audio: np.ndarray) -> list[dict]:
@@ -142,7 +148,11 @@ class ParakeetEngine:
             out += self._decode(segs[i:i + self.batch])
         return out
 
-    def transcribe_long(self, audio: np.ndarray) -> list[dict]:
+    def transcribe_words(self, audio: np.ndarray) -> list[dict]:
+        """transcribe_long, with each segment also carrying "words": [{"w", "s", "e"}] in seconds from the start of `audio`."""
+        return self.transcribe_long(audio, words=True)
+
+    def transcribe_long(self, audio: np.ndarray, words: bool = False) -> list[dict]:
         """VAD with short pauses (0.3 s) and a 30 s cap, then neighbouring segments are merged into chunks of up to
         ~30 s, split only at the longest pauses, and each chunk is decoded in one go. That keeps sentences whole
         (the live stream cuts at every 0.6 s pause and loses the context). A 30 s chunk fits a 4 GB GPU easily
@@ -164,7 +174,7 @@ class ParakeetEngine:
         drain()
         out = []
         for start, end in merge_spans(spans, CHUNK_S):
-            out += self._decode([(start, audio[int(start * SR):int(end * SR)])])
+            out += self._decode([(start, audio[int(start * SR):int(end * SR)])], words)
         return out
 
     def stream(self) -> "_Stream":

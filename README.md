@@ -86,6 +86,12 @@ refused with the `rm` to redo it (exit 1), nothing is overwritten. Transcripts a
 
 `stenographr srt FILE.txt` writes `FILE.srt` next to it (replacing an existing one; never automatic; it refuses an `.srt`, a file that is not UTF-8 text or a file without timed lines instead of writing an empty one).
 
+## words
+
+`stenographr words AUDIO` writes the time of every word to `AUDIO-stem.words.json` next to the file. `words --index` collects them in `<archive>/words.sqlite`,
+`words --find money` lists every time you said it (memo, seconds, context), and `words --find money --export ~/cuts` cuts each one into a wav
+(edges snapped to the quietest point within 100 ms, 15 ms fades). `words --backfill` does all your phone/live/notes memos. Local only; the audio is never changed; the json and sqlite files can be rebuilt.
+
 ## keybinding
 
 `stenographr keybinding install` adds the GNOME shortcut Ctrl+` = `stenographr live --toggle`; `remove` deletes only that entry.
