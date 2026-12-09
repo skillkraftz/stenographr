@@ -41,7 +41,7 @@ SEEDS = [  # (time, title, status, text, sent, deliver, delivery state)
 
 
 class DemoStore(phone.Store):
-    def _post(self, path: str, payload: dict) -> dict:
+    def _post(self, path: str, payload: dict, key: str | None = None) -> dict:
         if "Send will fail" in payload.get("text", ""):
             raise OSError("demo: dashbeam is down")
         return {"ok": True}

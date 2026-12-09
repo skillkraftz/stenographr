@@ -205,6 +205,7 @@ class Store:
         self.q: queue.Queue = queue.Queue()
         self.lock = threading.Lock()                     # file names and the notes dict
         self.notes: dict[str, dict] = {}
+        self._started = False
         self.dir.mkdir(parents=True, exist_ok=True)
         for f in sorted(self.dir.glob("*.json")):
             try:
@@ -260,14 +261,18 @@ class Store:
                     break
                 except FileExistsError:
                     start += dt.timedelta(seconds=1)
-            tmp.unlink()
             n = {"id": nid, "start": start.isoformat(), "title": title, "seconds": seconds,
                  "audio": f"audio/{dest.name}", "status": "queued", "text": "", "error": "", "saved": now.isoformat(),
                  "status_at": time.time()}
             if deliver:
                 n["deliver"], n["delivery"] = deliver, {"state": "pending", "tries": 0}
+            try:
+                self._save(n)                            # first the state on disk: only then is the note registered and queued
+            except OSError:
+                dest.unlink(missing_ok=True)             # no half-saved note: the page's retry saves it for real
+                raise
+            tmp.unlink(missing_ok=True)
             self.notes[nid] = n
-            self._save(n)
         self.log.info(nid, f"upload saved: {n['audio']} ({dest.stat().st_size} bytes), queued")
         self.q.put(nid)
         return n
@@ -300,18 +305,20 @@ class Store:
         rows.sort(key=lambda n: n["saved"])
         now = time.time()
         return [{"stuck": is_stuck(n, now), "id": n["id"], "time": n["saved"][11:16], "title": n["title"], "status": n["status"],
-                 "text": n["text"], "error": n["error"], "sent": n.get("sent"), "deliver": n.get("deliver"),
+                 "text": n["text"], "error": n["error"], "daily": not n.get("pending_block"), "sent": n.get("sent"), "deliver": n.get("deliver"),
                  "delivery": (n.get("delivery") or {}).get("state", "none")} for n in rows]
 
     # ---- send to dashbeam (server to server)
 
-    def _post(self, path: str, payload: dict) -> dict:
-        """POST JSON to dashbeam; the answer's JSON. Raises OSError/ValueError unless dashbeam said {"ok": true}."""
+    def _post(self, path: str, payload: dict, key: str | None = None) -> dict:
+        """POST JSON to dashbeam; the answer's JSON. Raises OSError/ValueError unless dashbeam said {"ok": true}.
+        `key` (the note id) goes along as the Idempotency-Key header, so dashbeam can drop a second delivery of one note."""
+        headers = {"Content-Type": "application/json", **({"Idempotency-Key": key} if key else {})}
         req = urllib.request.Request(self.cfg.phone_dashbeam_url.rstrip("/") + path, method="POST",
-                                     data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+                                     data=json.dumps(payload).encode(), headers=headers)
         with urllib.request.urlopen(req, timeout=DASHBEAM_TIMEOUT) as r:
             ans = json.loads(r.read() or b"{}")
-        if not ans.get("ok"):
+        if not isinstance(ans, dict) or not ans.get("ok"):
             raise ValueError("dashbeam answered without ok")
         return ans
 
@@ -337,11 +344,15 @@ class Store:
             self.log.error(nid, "delivery: the note has no text")
             return
         where = n["deliver"]
+        if where != "manager" and not _DELIVER.match(where):
+            self.update(nid, delivery={**d, "state": "not_delivered", "why": "bad deliver target"})
+            self.log.error(nid, f"delivery: bad target {where!r}")
+            return
         try:
             if where == "manager":
-                ans = self._post("/api/memo", {"text": self._delivery_text(n), "tag": "manager", "source": "steno"})
+                ans = self._post("/api/memo", {"text": self._delivery_text(n), "tag": "manager", "source": "steno"}, nid)
             else:
-                ans = self._post(f"/api/tasks/{where.split(':', 1)[1]}/comment", {"text": self._delivery_text(n), "source": "steno"})
+                ans = self._post(f"/api/tasks/{where.split(':', 1)[1]}/comment", {"text": self._delivery_text(n), "source": "steno"}, nid)
         except (OSError, ValueError, urllib.error.URLError) as e:
             tries = d.get("tries", 0) + 1
             gave_up = tries >= DELIVER_TRIES
@@ -389,7 +400,7 @@ class Store:
         if title != "unknown":
             text = f"{title}: {text}"
         try:
-            ans = self._post("/api/memo", {"text": text, "tag": tag, "source": "steno"})
+            ans = self._post("/api/memo", {"text": text, "tag": tag, "source": "steno"}, nid)
         except (OSError, ValueError, urllib.error.URLError) as e:      # HTTPError is an OSError
             self.log.error(nid, f"send to manager failed: {type(e).__name__}: {e}")
             return 502, {"error": "dashbeam not reachable"}
@@ -410,29 +421,46 @@ class Store:
         except OSError:         # is lowered; the web handlers and the rest of the process keep their priority
             pass
         tr: Transcriber | None = None
-        self.deliver_due()                               # after a restart: deliveries that were still open
         while True:
             try:
-                nid = self.q.get(timeout=5)
-            except queue.Empty:
-                self.deliver_due()                       # retries that are due
-                continue
-            if tr is None:
-                tr = Transcriber(self.cfg, self.log, self.requested)
-            mine = self.notes[nid].get("attempt", 0)
-            try:
-                self._transcribe(nid, tr, mine)
-            except AttemptTimeout:                       # the child is already killed; the next job starts a fresh one
-                self.log.error(nid, f"attempt {mine} took too long (over {attempt_timeout(self.notes[nid]):.0f} s): killed")
-                self._fail(nid, TOO_LONG, mine)
-            except Exception as e:                       # noqa: BLE001 - one bad note never stops the queue
-                self.log.error(nid, str(e) if isinstance(e, ChildError) else f"{type(e).__name__}: {e}")
-                self._fail(nid, "transcription failed", mine)
-                tr.close()
+                tr = self._step(tr)
+            except Exception as e:                       # noqa: BLE001 - nothing may end this thread: a dead worker loses every later note
+                self.log.error(NAME, f"worker: {type(e).__name__}: {e}: carrying on")
+                if tr is not None and self.q.empty():
+                    tr.close()
+                    tr = None
+
+    def _step(self, tr: "Transcriber | None") -> "Transcriber | None":
+        """One pass of the worker: open deliveries and daily writes after a (re)start, then the next queued note. Returns the engine."""
+        if not self._started:
+            self._started = True
+            self.daily_due()                             # after a restart: blocks that never reached the daily file
+            self.deliver_due()                           # ... and deliveries that were still open
+        try:
+            nid = self.q.get(timeout=5)
+        except queue.Empty:
+            self.daily_due()                             # blocks that could not be written yet
+            self.deliver_due()                           # retries that are due
+            return tr
+        if tr is None:
+            tr = Transcriber(self.cfg, self.log, self.requested)
+        mine = self.notes[nid].get("attempt", 0)
+        try:
+            self._transcribe(nid, tr, mine)
+        except AttemptTimeout:                           # the child is already killed; the next job starts a fresh one
+            self.log.error(nid, f"attempt {mine} took too long (over {attempt_timeout(self.notes[nid]):.0f} s): killed")
+            self._fail(nid, TOO_LONG, mine)
+        except Exception as e:                           # noqa: BLE001 - one bad note never stops the queue
+            self.log.error(nid, str(e) if isinstance(e, ChildError) else f"{type(e).__name__}: {e}")
+            self._fail(nid, "transcription failed", mine)
+            tr.close()
+        try:
             self.deliver(nid)                            # a no-op unless the upload had X-Deliver
+        finally:
             if self.q.empty():
                 tr.close()                               # burst over: free the model
                 tr = None
+        return tr
 
     def rename(self, nid: str, title: str) -> tuple[int, dict]:
         """Change a note's title, also after it was saved: in its state file and, if it has one, in its text file
@@ -500,23 +528,43 @@ class Store:
             if mine is not None and n.get("attempt", 0) != mine:
                 self.log.info(nid, f"attempt {mine} finished after a newer one was started: its result is dropped")
                 return False
-            self._append(start, block, nid, n["audio"])
-            n.update(kw, status_at=time.time())
+            wrote = self._append(start, block, nid, n["audio"])
+            n.update(kw, status_at=time.time(), pending_block="" if wrote else block)   # kept, so the worker can write it later
             try:
                 self._save(n)
             except OSError as e:
                 self.log.error(nid, f"could not save the note state: {type(e).__name__}: {e}")
         return True
 
-    def _append(self, start: dt.datetime, text: str, nid: str, audio: str | None = None) -> None:
-        """Append a block; with `audio` (a transcribe-again), the note's FAILED block is replaced if it is there."""
+    def _append(self, start: dt.datetime, text: str, nid: str, audio: str | None = None) -> bool:
+        """Append a block; with `audio` (a transcribe-again), the note's FAILED block is replaced if it is there.
+        True if the block is in the daily file, False (logged) if it could not be written."""
         try:
             path = daily.daily_path(self.cfg.archive, start)
             if audio and daily.replace_failed_block(path, NAME, audio, text):
-                return
-            daily.append_line(daily.daily_path(self.cfg.archive, start), text)
+                return True
+            daily.append_line(path, text)
+            return True
         except OSError as e:
             self.log.error(nid, f"could not write the daily file: {type(e).__name__}: {e}")
+            return False
+
+    def daily_due(self) -> None:
+        """Every note whose block could not be written to the daily file: try again (after a restart too)."""
+        with self.lock:
+            ids = [n["id"] for n in self.notes.values() if n.get("pending_block")]
+        for nid in ids:
+            with self.lock:
+                n = self.notes[nid]
+                block = n.get("pending_block")
+                if not block or not self._append(dt.datetime.fromisoformat(n["start"]), block, nid, n["audio"]):
+                    continue
+                n["pending_block"] = ""
+                try:
+                    self._save(n)
+                except OSError as e:
+                    self.log.error(nid, f"could not save the note state: {type(e).__name__}: {e}")
+            self.log.info(nid, "the block is now in the daily file")
 
     def _already_written(self, start: dt.datetime, n: dict) -> bool:
         """The server stopped after the block was appended but before the state was saved: take the block's result

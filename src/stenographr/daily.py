@@ -163,6 +163,7 @@ class Session:
                  mode: str, where: str, audio: str | None = None):
         """`audio`: 'audio/<file>.opus', or 'audio: none' when it could not be kept; None = no audio part."""
         self.log, self.name, self.targets, self.start = log, name, targets, start
+        self.ok = True                             # False once any write failed: the live screen says so
         self._write(start_line(start, mode, where, audio), first=True)
 
     def _write(self, text: str, first: bool = False) -> None:
@@ -171,6 +172,7 @@ class Session:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 append_line(path, text, header if first else None)
             except OSError as e:
+                self.ok = False
                 self.log.error(self.name, f"could not write {path}: {type(e).__name__}: {e}")
 
     def line(self, text: str, when: dt.datetime | None = None) -> None:
