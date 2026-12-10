@@ -86,6 +86,12 @@ refused with the `rm` to redo it (exit 1), nothing is overwritten. Transcripts a
 
 `stenographr srt FILE.txt` writes `FILE.srt` next to it (replacing an existing one; never automatic; it refuses an `.srt`, a file that is not UTF-8 text or a file without timed lines instead of writing an empty one).
 
+## about
+
+`stenographr about "garden plans"` answers "what did I say about that": memos that contain every word (stemmed, a few synonyms like car/vehicle), best first
+(more mentions and more recent rank higher), each with its date and the sentences around the words. `--since 2026-11-01` skips older memos; `--clips ~/cuts` also cuts each
+sentence into a wav. Needs `words --backfill` (or `--index`) first. Local only; the audio is never changed.
+
 ## words
 
 `stenographr words AUDIO` writes the time of every word to `AUDIO-stem.words.json` next to the file. `words --index` collects them in `<archive>/words.sqlite`,

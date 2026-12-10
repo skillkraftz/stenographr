@@ -203,6 +203,30 @@ def cut_bounds(audio: np.ndarray, start: float, end: float, pad_before: float = 
     return (a, b) if b - a >= 0.04 else (a0, b0)
 
 
+def find_audio(archive: Path, memo: str, recorded: str = "") -> Path | None:
+    """The memo's audio file: the path the words.json recorded, else <archive>/audio/<memo>.*"""
+    if recorded and Path(recorded).is_file():
+        return Path(recorded)
+    src = archive / "audio" / memo
+    if src.is_file():
+        return src
+    cands = [c for c in (archive / "audio").glob(memo + ".*") if not c.name.endswith(SUFFIX)]
+    return cands[0] if cands else None
+
+
+def cut_wav(src: Path, a: float, d: float, out: Path) -> bool:
+    """`d` seconds of `src` from `a` into `out` (mono 16-bit wav, 15 ms fades); never overwrites. False (and says why) on failure."""
+    f = min(FADE, d / 3)
+    p = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-n", "-ss", f"{a:.3f}", "-t", f"{d:.3f}", "-i", str(src),
+         "-af", f"afade=t=in:d={f:.3f},afade=t=out:st={d - f:.3f}:d={f:.3f}", "-c:a", "pcm_s16le", str(out)],
+        capture_output=True, text=True)
+    if p.returncode != 0:
+        print(f"stenographr: {out.name}: ffmpeg failed: {p.stderr.strip()[:200]}", file=sys.stderr)
+        return False
+    return True
+
+
 def export(archive: Path, hits: list[dict], word: str, out_dir: Path, pad_before: float = PAD_BEFORE,
            pad_after: float = PAD_AFTER, raw: bool = False, snapped: bool = False) -> int:
     """One wav per hit in `out_dir`, cut from the memo audio (never touched). Returns how many were written."""
@@ -210,29 +234,19 @@ def export(archive: Path, hits: list[dict], word: str, out_dir: Path, pad_before
     cache: tuple[str, np.ndarray] | None = None
     written = 0
     for h in hits:
-        src = Path(h["audio"]) if h["audio"] and Path(h["audio"]).is_file() else archive / "audio" / h["memo"]
-        if not src.is_file():
-            cands = list((archive / "audio").glob(h["memo"] + ".*"))
-            cands = [c for c in cands if not c.name.endswith(SUFFIX)]
-            if not cands:
-                print(f"stenographr: {h['memo']}: audio not found; skipped", file=sys.stderr)
-                continue
-            src = cands[0]
+        src = find_audio(archive, h["memo"], h["audio"])
+        if src is None:
+            print(f"stenographr: {h['memo']}: audio not found; skipped", file=sys.stderr)
+            continue
         if cache is None or cache[0] != str(src):
             cache = (str(src), clipmod.extract_audio(src))
         a, b = cut_bounds(cache[1], h["start"], h["end"], pad_before, pad_after, raw, snapped)
         d = b - a
-        f = min(FADE, d / 3)
         out = out_dir / f"{norm(word) or 'word'}-{h['memo']}-{int(round(a * 1000)):07d}{'-raw' if raw else ''}.wav"
         if out.exists():
             print(f"stenographr: {out.name}: exists; left as it is", file=sys.stderr)
             continue
-        p = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-n", "-ss", f"{a:.3f}", "-t", f"{d:.3f}", "-i", str(src),
-             "-af", f"afade=t=in:d={f:.3f},afade=t=out:st={d - f:.3f}:d={f:.3f}", "-c:a", "pcm_s16le", str(out)],
-            capture_output=True, text=True)
-        if p.returncode != 0:
-            print(f"stenographr: {out.name}: ffmpeg failed: {p.stderr.strip()[:200]}", file=sys.stderr)
+        if not cut_wav(src, a, d, out):
             continue
         print(out)
         written += 1
