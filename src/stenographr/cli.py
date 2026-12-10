@@ -238,6 +238,31 @@ def cmd_words(args) -> int:
     return rc
 
 
+def cmd_about(args) -> int:
+    from datetime import date
+    from . import about as aboutmod
+    cfg, log = _cfg_log(args)
+    if not _archive_ok(cfg):
+        return 1
+    since = None
+    if args.since:
+        try:
+            since = date.fromisoformat(args.since)
+        except ValueError:
+            print(f"stenographr: --since {args.since!r}: use YYYY-MM-DD", file=sys.stderr)
+            return 2
+    try:
+        results = aboutmod.about(cfg.archive, args.topic, since)
+    except (OSError, ValueError) as e:
+        print(f"stenographr: {e}", file=sys.stderr)
+        return 1
+    if not results:
+        print(f"stenographr: nothing about {args.topic!r}", file=sys.stderr)
+        return 1
+    failed = aboutmod.show(cfg.archive, results, Path(args.clips) if args.clips else None)
+    return 1 if failed else 0
+
+
 def cmd_update(args) -> int:
     from . import update
     return update.update()
@@ -322,6 +347,11 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--backfill", action="store_true", help="word times for every memo in <archive>/audio that has none (phone/live/type/notes only), then --index")
     w.add_argument("--device", choices=["cpu", "gpu", "auto"], help="default: cpu (config [device] device overrides)")
     w.set_defaults(fn=cmd_words)
+    ab = sub.add_parser("about", help="what did I say about TOPIC: memos that mention it, the sentences around it (best first), optionally cut into wavs")
+    ab.add_argument("topic", help="all its words must be in the memo (stemmed, a few synonyms)")
+    ab.add_argument("--since", metavar="DATE", help="only memos from this day on (YYYY-MM-DD)")
+    ab.add_argument("--clips", metavar="DIR", help="cut each printed sentence (padded 0.2 s before, 0.3 s after) into a wav in DIR")
+    ab.set_defaults(fn=cmd_about)
     u = sub.add_parser("update", help="git pull --ff-only the source checkout (clean main only); reinstall if pyproject changed")
     u.set_defaults(fn=cmd_update)
     args = ap.parse_args(argv)

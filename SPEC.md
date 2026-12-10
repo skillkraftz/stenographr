@@ -379,5 +379,18 @@ Find and cut any word said in a memo. Local only (nothing leaves the machine, no
 - Device: CPU unless config says otherwise (`--device`), GPU falls back to CPU as everywhere. Word times are ±80–160 ms (80 ms frames), enough for a search; cutting needs the padding above.
 - Decision: `docs/decisions/2026-12-09-words.md`.
 
+## 9. `stenographr about`
+
+"What did I say about X". Local, read-only (index and `.words.json` files are read, audio is only read by `--clips`).
+
+- `about "TOPIC" [--since YYYY-MM-DD] [--clips DIR]`. Needs `words --index` (exit 1 and says so otherwise; a bad `--since` is exit 2). Exit 1 and nothing on stdout when nothing matches.
+- A memo matches when **every word** of TOPIC is in it. Words are compared by a crude stem (plural, -ed, -ing, doubled letter, final y/e dropped), a few filler words (the, of, about, ...) are ignored,
+  and a small built-in synonym list counts (car/vehicle, money/cash, ...). The sentences (ended by `.` `!` `?` in the model's text; at most 40 words, else ±15 words around the hit) holding at least one query word are the passages.
+- Rank: `mentions × 0.5^(age in days / 180)`, best first; the newer memo wins a tie. Only memos named `<date>-<HHMMSS>-<mode>…` are considered.
+- Output per memo: `YYYY-MM-DD HH:MM  <mode>  (N mentions)`, then each passage indented two spaces (no `[HH:MM:SS]`).
+- `--clips DIR`: each passage is cut (span from the first to the last word's times, padded 0.2 s before / 0.3 s after like `words --export`, 15 ms fades, mono wav) to `DIR/<memo>-<start ms>.wav`
+  and the path printed under it as `  -> path`. An existing file is left as it is.
+- Decision: `docs/decisions/2026-12-09-about.md`.
+
 ## Other decisions
 Design decisions are one file each in `docs/decisions/` (index: `docs/DECISIONS.md`).
