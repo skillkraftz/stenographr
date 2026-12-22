@@ -1,16 +1,17 @@
-"""`stenographr phone`: a small web server so a phone can dictate notes that land here like laptop dictation.
+"""`stenographr phone`: a small web server that takes voice notes (dashbeam records them) and lands them here like laptop
+dictation.
 
-Listens on 127.0.0.1 only (tailscale serve is the way in, see phone_ctl.py). One screen (phone_page.py) records with
-MediaRecorder and POSTs the raw recording to /api/notes. The server:
+Listens on 127.0.0.1 only. A client POSTs the raw recording to /api/notes. The server:
 
   1. saves the upload as it came (webm/opus, mp4/aac, ...) to <archive>/audio/YYYY-MM-DD-HHMMSS-phone.<ext> and
-     answers at once; the page keeps its copy until that answer arrives (a retry with the same note id is harmless);
+     answers at once; the client keeps its copy until that answer arrives (a retry with the same note id is harmless);
   2. queues it for ONE background worker, which converts with ffmpeg (clip.extract_audio), transcribes with the same
      engine and settings as laptop dictation (the clean pass, whole sentences) and appends one session block
      (`start: ... · phone · <title or unknown> · audio/<file>`) to <archive>/steno-YYYY-MM-DD.txt in ONE write.
   3. keeps each note's state in <archive>/phone/<id>.json (queued / working / done / failed), so a restart
-     picks up what was still queued (a note whose block is already in the daily file is not written twice) and the
-     page can show the text.
+     picks up what was still queued (a note whose block is already in the daily file is not written twice).
+
+There is no page: `stenographr phone list/failed/retry/send/title` (phone_cli.py) is the way to look at the notes.
 
 The model is loaded when a burst of notes starts and dropped when the queue is empty (see worker): on the CPU it takes
 ~1.2 s, and it would otherwise keep ~5 GB of RAM while the laptop is used for dictation.
@@ -33,7 +34,7 @@ from pathlib import Path
 
 from . import audio as audiomod
 from . import clip as clipmod
-from . import daily, phone_page
+from . import daily
 from . import names as namesmod
 from .log import Log
 from .runner import Engines, transcribe_audio
@@ -48,7 +49,7 @@ STUCK_SECS = 300.0                                       # a note "working" long
 STUCK_FACTOR = 1.5
 TIMEOUT_SECS = 600.0                                     # one transcription attempt is killed after max(10 min, 3 x the recording's length) (env STENO_PHONE_TIMEOUT_SECS replaces the 10 min, for tests)
 TIMEOUT_FACTOR = 3.0
-TOO_LONG = "took too long: tap Transcribe again"
+TOO_LONG = "took too long (try: stenographr phone retry)"
 
 
 def attempt_timeout(n: dict) -> float:
@@ -280,7 +281,7 @@ class Store:
     def add(self, nid: str, tmp: Path, ctype: str, title: str, seconds: float, deliver: str | None = None) -> dict:
         """The upload is complete in `tmp`: give it its place in audio/, record it, queue it. Idempotent per id."""
         with self.lock:
-            if nid in self.notes:                        # the page retried an upload that had in fact arrived
+            if nid in self.notes:                        # a retried upload that had in fact arrived
                 tmp.unlink(missing_ok=True)
                 return self.notes[nid]
             now = dt.datetime.now().replace(microsecond=0)       # the note belongs to the day it was saved, not the day it started
@@ -302,7 +303,7 @@ class Store:
             try:
                 self._save(n)                            # first the state on disk: only then is the note registered and queued
             except OSError:
-                dest.unlink(missing_ok=True)             # no half-saved note: the page's retry saves it for real
+                dest.unlink(missing_ok=True)             # no half-saved note: the client's retry saves it for real
                 raise
             tmp.unlink(missing_ok=True)
             self.notes[nid] = n
@@ -528,11 +529,21 @@ class Store:
 
     def retry(self, nid: str) -> tuple[int, dict]:
         """Transcribe a failed note again (its audio is kept): back in the queue. A note stuck on "working" for more than
-        STUCK_SECS can be too (the worker died or hangs). (http status, json answer)."""
+        STUCK_SECS can be too (the worker died or hangs). A note that was transcribed but not delivered is delivered
+        again instead. (http status, json answer)."""
         with self.lock:
             n = self.notes.get(nid)
             if n is None:
                 return 404, {"error": "unknown note"}
+            d = n.get("delivery") or {}
+            if n["status"] == "done" and n.get("deliver") and d.get("state") == "not_delivered":
+                n["delivery"] = {"state": "pending", "tries": 0}      # the worker sends it on its next idle pass
+                try:
+                    self._save(n)
+                except OSError as e:
+                    self.log.error(nid, f"could not save the note state: {type(e).__name__}: {e}")
+                self.log.info(nid, "deliver again (asked for)")
+                return 200, {"id": nid, "status": "done", "delivery": "pending"}
             if n["status"] != "failed" and not is_stuck(n, time.time()):
                 return 409, {"error": "only a failed or stuck note can be transcribed again"}
             n.update(status="queued", error="", retry=True, status_at=time.time(), attempt=n.get("attempt", 0) + 1)   # a new attempt: an older one that is still running is dropped when it finishes
@@ -544,7 +555,7 @@ class Store:
             except OSError as e:
                 self.log.error(nid, f"could not save the note state: {type(e).__name__}: {e}")
         self.q.put(nid)
-        self.log.info(nid, "transcribe again (asked on the page)")
+        self.log.info(nid, "transcribe again (asked for)")
         return 200, {"id": nid, "status": "queued"}
 
     def _fail(self, nid: str, why: str, mine: int | None = None) -> None:
@@ -663,7 +674,7 @@ def make_handler(store: Store, max_bytes: int, version: str):
                     self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(body)
-            except OSError:                              # the phone went away (flaky connection): nobody to answer
+            except OSError:                              # the client went away (flaky connection): nobody to answer
                 close = True
             if close:
                 self.close_connection = True
@@ -682,14 +693,7 @@ def make_handler(store: Store, max_bytes: int, version: str):
                 return
             path = urllib.parse.urlsplit(self.path).path
             if path == "/":
-                off = 1 if "day=yesterday" in urllib.parse.urlsplit(self.path).query else 0
-                html = phone_page.fill(json.dumps(store.today(off)).replace("<", "\\u003c"), str(off),   # first paint has the list
-                                       json.dumps(version).replace("<", "\\u003c"))
-                self._send(200, html.encode(), "text/html; charset=utf-8")
-            elif path == "/manifest.webmanifest":
-                self._send(200, phone_page.MANIFEST.encode(), "application/manifest+json")
-            elif path in phone_page.ICONS:
-                self._send(200, phone_page.icon(phone_page.ICONS[path]), "image/png")
+                self._send(200, b"stenographr takes voice notes here: record in dashbeam.\n", "text/plain; charset=utf-8")
             elif path == "/api/notes":
                 self._json(200, store.today(1 if "day=yesterday" in urllib.parse.urlsplit(self.path).query else 0))
             elif path == "/version":
@@ -765,9 +769,9 @@ def make_handler(store: Store, max_bytes: int, version: str):
                         got += len(b)
                     f.flush()
                     os.fsync(f.fileno())
-                if got != size:                          # the connection broke: the page retries the whole thing
+                if got != size:                          # the connection broke: the client retries the whole thing
                     tmp.unlink(missing_ok=True)
-                    return self._json(408, {"error": "incomplete upload"}, close=True)    # not 400: the page retries it
+                    return self._json(408, {"error": "incomplete upload"}, close=True)    # not 400: the client retries it
                 n = store.add(nid, tmp, ctype, title, seconds, deliver)
             except OSError as e:
                 store.log.error(nid, f"upload not saved: {type(e).__name__}: {e}")
@@ -802,7 +806,7 @@ def backfill(cfg, log: Log) -> int:
 
 
 def run(cfg, log: Log, requested: str, port: int | None, version: str) -> int:
-    for f in cfg.archive.glob("phone/.*.upload"):        # an upload cut off by a restart; the page sends it again
+    for f in cfg.archive.glob("phone/.*.upload"):        # an upload cut off by a restart; the client sends it again
         f.unlink(missing_ok=True)
     srv, store = make_server(cfg, log, requested, port, version)
     print(f"stenographr phone: listening on http://{HOST}:{srv.server_address[1]}  (Ctrl+C to stop)", flush=True)

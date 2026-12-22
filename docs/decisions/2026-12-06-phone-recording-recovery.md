@@ -1,6 +1,7 @@
 ---
 id: 2026-12-06-phone-recording-recovery
-status: implemented
+status: superseded
+collapsed_into: 2026-12-22-phone-page-retired
 topic: phone
 prs: []
 ---

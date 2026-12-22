@@ -1,7 +1,6 @@
-"""Setting up `stenographr phone`: the opt-in systemd user service and `tailscale serve` (tailnet only, never Funnel)."""
+"""Setting up `stenographr phone`: the opt-in systemd user service."""
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -51,35 +50,4 @@ def remove() -> int:
     p.unlink()
     _systemctl("daemon-reload")
     print(f"removed {UNIT}")
-    return 0
-
-
-def _phone_url() -> str | None:
-    try:
-        r = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
-        return "https://" + json.loads(r.stdout)["Self"]["DNSName"].rstrip(".") + "/"
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return None
-
-
-def tailscale(mode: str, port: int) -> int:
-    """`on`: tailscale serve --bg --https=443 http://127.0.0.1:<port> (tailnet only); `off`: undo it."""
-    if not shutil.which("tailscale"):
-        print("stenographr: tailscale is not installed", file=sys.stderr)
-        return 1
-    cmd = (["tailscale", "serve", "--https=443", "off"] if mode == "off"
-           else ["tailscale", "serve", "--bg", "--https=443", f"http://127.0.0.1:{port}"])
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    out = (r.stderr + r.stdout).strip()
-    if r.returncode != 0:
-        if "access denied" in out.lower() or "operator" in out.lower() or "permission" in out.lower():
-            print("stenographr: tailscale needs operator rights for this user. Run, then try again:\n"
-                  "  sudo tailscale set --operator=$USER", file=sys.stderr)
-        else:
-            print(f"stenographr: {' '.join(cmd)} failed: {out}", file=sys.stderr)
-        return 1
-    if mode == "off":
-        print("tailscale serve is off")
-    else:
-        print(f"on the phone (tailnet only): {_phone_url() or 'see `tailscale serve status`'}")
     return 0

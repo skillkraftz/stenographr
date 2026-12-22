@@ -23,7 +23,7 @@ downloaded once, by hand). Read the SPEC.md section for what you change, and upd
 | `src/stenographr/live_ui.py` | The Textual screen (view only): draws what the flow says, passes keys and buttons to it |
 | `src/stenographr/daily.py`, `recall.py` | Session blocks in the daily/notes files (writer, `block_text` for whole blocks, parser); `recall` (read-only) |
 | `src/stenographr/record.py`, `audio.py` | `pw-record` command and mic checks; session Opus audio |
-| `src/stenographr/phone.py`, `phone_page.py`, `phone_ctl.py` | `phone`: web server on 127.0.0.1 (upload -> `audio/` -> worker queue -> daily block), the one-screen page + manifest + icons, `--install`/`--remove` (systemd user service) and `--tailscale` |
+| `src/stenographr/phone.py`, `phone_cli.py`, `phone_ctl.py` | `phone`: web server on 127.0.0.1 for dashbeam's mic (upload -> `audio/` -> worker queue -> daily block; no page); `phone list/failed/retry/send/title`; `--install`/`--remove` (systemd user service) |
 | `src/stenographr/words.py` | `words`: tokens -> word times, `<stem>.words.json`, `words.sqlite` index, `--find`, `--export` (snap + fades), `--backfill` |
 | `src/stenographr/names.py` | The names list (`names.toml` next to the config): misheard names written right in every final text (not in word times); `names` |
 | `src/stenographr/about.py` | `about TOPIC`: stemmed all-words search over the word index, sentences around hits, `--since`, `--clips` (read-only) |
@@ -35,7 +35,7 @@ downloaded once, by hand). Read the SPEC.md section for what you change, and upd
 | `docs/decisions/` | One file per design decision; `docs/DECISIONS.md` is its generated index, never edited by hand |
 | `docs/img/`, `docs/make-media.sh` | README pictures (GIF, PNGs) and the script that regenerates them in the lab (fake engine, fakes from `tests/fakebin`; writes only under `docs/img`) |
 | `IDEAS.md` | Open / Done ideas |
-| `tests/` | `run-tests.sh` (runs `tests/sections/*.sh` in parallel; helpers in `lib.sh`, `lib-dictation.sh`); fakes in `tests/fakebin/` (and `tests/fakeupd/` for `update`) plus a fake engine; `tests/page-test.js` runs the phone page's script under node with stub browser objects (called from the phone section) |
+| `tests/` | `run-tests.sh` (runs `tests/sections/*.sh` in parallel; helpers in `lib.sh`, `lib-dictation.sh`); fakes in `tests/fakebin/` (and `tests/fakeupd/` for `update`) plus a fake engine |
 | `bench/` | Benchmark script (real data, outputs to /tmp only) |
 | `system/wireplumber/` | WirePlumber rule for the two Scarlett interfaces (setup in `docs/audio-setup.md`) |
 

@@ -1,6 +1,7 @@
 ---
 id: 2026-12-07-phone-page-leftovers
-status: implemented
+status: superseded
+collapsed_into: 2026-12-22-phone-page-retired
 topic: phone
 prs: []
 ---
