@@ -89,8 +89,7 @@ waitfor 'grep -q "listening on" "$W/srv.out"' 200
 URL=http://127.0.0.1:$(grep -o ':[0-9]*  ' "$W/srv.out" | tr -d ': ')
 note() {       # note ID: upload and wait for it; prints its text
   curl -s -o /dev/null -X POST --data-binary "@$W/note.webm" -H "Content-Type: audio/webm" -H "X-Note-Id: $1" -H "X-Duration: 2" "$URL/api/notes"
-  waitfor '[[ $(curl -s "$URL/api/notes") == *'"$1"'*done* || $(grep -c "'"$1"' finish:" "$LOG" 2>/dev/null) == 1 ]]' 400
-  sleep 0.2
+  waitfor 'grep -q "'"$1"' finish:" "$LOG"' 600      # logged last: after the state, the daily block and the note file
   curl -s "$URL/api/notes" | "$PY" -c 'import sys,json; print(next(n["text"] for n in json.load(sys.stdin) if n["id"]==sys.argv[1]))' "$1"
 }
 check "phone, no names file yet: as heard" '[[ $(note aaaaaaaa-0001) == "$SAID" ]]'
