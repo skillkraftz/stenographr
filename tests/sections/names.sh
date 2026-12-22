@@ -88,6 +88,7 @@ export FAKE_ENGINE_CLEAN_TEXT="$SAID"
 waitfor 'grep -q "listening on" "$W/srv.out"' 200
 URL=http://127.0.0.1:$(grep -o ':[0-9]*  ' "$W/srv.out" | tr -d ': ')
 note() {       # note ID: upload and wait for it; prints its text
+  sleep 1.1    # two notes that start in the same second would share one note-file name
   curl -s -o /dev/null -X POST --data-binary "@$W/note.webm" -H "Content-Type: audio/webm" -H "X-Note-Id: $1" -H "X-Duration: 2" "$URL/api/notes"
   waitfor 'grep -q "'"$1"' finish:" "$LOG"' 600      # logged last: after the state, the daily block and the note file
   curl -s "$URL/api/notes" | "$PY" -c 'import sys,json; print(next(n["text"] for n in json.load(sys.stdin) if n["id"]==sys.argv[1]))' "$1"
