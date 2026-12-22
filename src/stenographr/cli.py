@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import clip as clipmod
 from . import config as configmod
+from . import names as namesmod
 from .log import Log
 from .runner import Engines, transcribe_audio
 from .srt import write_srt
@@ -252,7 +253,7 @@ def cmd_about(args) -> int:
             print(f"stenographr: --since {args.since!r}: use YYYY-MM-DD", file=sys.stderr)
             return 2
     try:
-        results = aboutmod.about(cfg.archive, args.topic, since)
+        results = aboutmod.about(cfg.archive, args.topic, since, names=namesmod.load(cfg.names_file, log))
     except (OSError, ValueError) as e:
         print(f"stenographr: {e}", file=sys.stderr)
         return 1
@@ -261,6 +262,35 @@ def cmd_about(args) -> int:
         return 1
     failed = aboutmod.show(cfg.archive, results, Path(args.clips) if args.clips else None)
     return 1 if failed else 0
+
+
+def cmd_names(args) -> int:
+    cfg, log = _cfg_log(args)
+    path = cfg.names_file
+    try:
+        if args.action == "add":
+            variants = namesmod.add(path, args.right, args.heard)
+            print(f'{namesmod.check(args.right)}: {", ".join(variants)}')
+        elif args.action == "remove":
+            done = namesmod.remove(path, args.what)
+            if done is None:
+                print(f"stenographr: {args.what!r} is neither a name nor a variant in {path}", file=sys.stderr)
+                return 1
+            print(done)
+        elif args.action == "test":
+            print(namesmod.apply(args.text, namesmod.read(path)))
+        else:
+            names = namesmod.read(path)
+            for right, heard in names.items():
+                print(f'{right}: {", ".join(heard)}')
+            if not names:
+                print(f"stenographr: no names yet in {path}", file=sys.stderr)
+    except (namesmod.NamesError, OSError) as e:          # a broken file is never rewritten
+        print(f"stenographr: {e}", file=sys.stderr)
+        if args.action == "test":
+            print(args.text)
+        return 1
+    return 0
 
 
 def cmd_update(args) -> int:
@@ -352,6 +382,16 @@ def main(argv: list[str] | None = None) -> int:
     ab.add_argument("--since", metavar="DATE", help="only memos from this day on (YYYY-MM-DD)")
     ab.add_argument("--clips", metavar="DIR", help="cut each printed sentence (padded 0.2 s before, 0.3 s after) into a wav in DIR")
     ab.set_defaults(fn=cmd_about)
+    nm = sub.add_parser("names", help="names that are misheard, written right (names.toml next to the config file)")
+    nm.set_defaults(fn=cmd_names, action="list")
+    nms = nm.add_subparsers(dest="action")
+    na = nms.add_parser("add", help='add RIGHT HEARD...: e.g. names add "Blue Finch" "blue pinch" "blue fringe"')
+    na.add_argument("right", metavar="RIGHT")
+    na.add_argument("heard", metavar="HEARD", nargs="+")
+    nr = nms.add_parser("remove", help="remove a name, or one heard variant")
+    nr.add_argument("what", metavar="RIGHT|HEARD")
+    nt = nms.add_parser("test", help="print TEXT as it would be written")
+    nt.add_argument("text", metavar="TEXT")
     u = sub.add_parser("update", help="git pull --ff-only the source checkout (clean main only); reinstall if pyproject changed")
     u.set_defaults(fn=cmd_update)
     args = ap.parse_args(argv)

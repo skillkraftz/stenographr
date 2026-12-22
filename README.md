@@ -98,6 +98,18 @@ sentence into a wav. Needs `words --backfill` (or `--index`) first. Local only; 
 `words --find money` lists every time you said it (memo, seconds, context), and `words --find money --export ~/cuts` cuts each one into a wav
 (padded 0.2 s before and 0.3 s after, 15 ms fades; `--pad-before`/`--pad-after` change it, `--raw` cuts on the exact word times, `--snap` also moves each edge to the quietest point within 100 ms). `words --backfill` does all your phone/live/notes memos. Local only; the audio is never changed; the json and sqlite files can be rebuilt.
 
+## names
+
+Names the model keeps mishearing go in a list, and every new transcript (phone, `live`, `notes`, `clip`) writes them right:
+
+```sh
+stenographr names add "Blue Finch" "blue pinch" "blue fringe"   # right spelling, then what was heard
+stenographr names test "ask the blue pinch people"               # ask the Blue Finch people
+stenographr names                                                # list; `names remove "blue fringe"` or a whole name
+```
+
+Only the variants you list are replaced (whole words, any case, space or hyphen alike). The list is `~/.config/stenographr/names.toml`, read again when it changes. Word times keep what was heard, and `about` finds a memo by either.
+
 ## keybinding
 
 `stenographr keybinding install` adds the GNOME shortcut Ctrl+` = `stenographr live --toggle`; `remove` deletes only that entry.
@@ -146,6 +158,8 @@ To have the service start without you being logged in, run `loginctl enable-ling
 `live` instances to restart. It never stops them.
 
 ## Config
+
+(The names list, `names.toml`, sits next to it.)
 
 `~/.config/stenographr/config.toml`, every key optional (an invalid file, unknown key or wrong value type is one line on stderr and exit 2, for every command):
 

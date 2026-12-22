@@ -11,6 +11,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import clip as clipmod
+from . import names as namesmod
 from . import words as wordsmod
 from .words import PAD_AFTER, PAD_BEFORE, SUFFIX, norm
 
@@ -68,8 +69,9 @@ def when(memo: str) -> datetime | None:
         return None
 
 
-def candidates(archive: Path, groups: list[set[str]]) -> list[str]:
-    """Memos of the index that contain every term (by stem)."""
+def candidates(archive: Path, groups: list[set[str]], names: dict | None = None) -> list[str]:
+    """Memos of the index that contain every term (by stem), or for a term that is part of a name, the words of one of
+    its heard variants (passages() then checks that they really stand together)."""
     dbp = wordsmod.db_path(archive)
     if not dbp.is_file():
         raise FileNotFoundError(f"no {dbp}: run `stenographr words --index` first")
@@ -83,16 +85,51 @@ def candidates(archive: Path, groups: list[set[str]]) -> list[str]:
             for i in range(0, len(match), 500):
                 part = match[i:i + 500]
                 have |= {r[0] for r in db.execute(f"SELECT DISTINCT memo FROM words WHERE word IN ({','.join('?' * len(part))})", part)}
+            for right, heard in (names or {}).items():
+                if not g & {stem(w) for w in right.split()}:
+                    continue
+                for variant in [right, *heard]:       # the right spelling too: the index has "blue finch's"
+                    inall: set[str] | None = None
+                    for part_ in namesmod.key(variant).split():
+                        # the index keeps "dash-beam" and "beam's" as one word each
+                        like = [w for w in vocab if part_ in re.split(r"[-'’]", w) or w == part_]
+                        ms: set[str] = set()
+                        for w in like:
+                            ms |= {r[0] for r in db.execute("SELECT DISTINCT memo FROM words WHERE word = ?", (w,))}
+                        inall = ms if inall is None else inall & ms
+                    have |= inall or set()
             memos = have if memos is None else memos & have
         return sorted(memos or [])
     finally:
         db.close()
 
 
-def passages(words: list[dict], groups: list[set[str]]) -> tuple[int, list[dict]]:
-    """(number of mentions, [{text, start, end}] one per sentence that has one), in time order."""
+def heard_stems(words: list[dict], names: dict) -> tuple[list[set[str]], set[int]]:
+    """Per word the stems it counts as: its own, and for words that are (part of) a name in `names`, those of the right
+    spelling too. Also the indexes of a name's second and later words (a name is one mention)."""
+    stems = [{stem(w["w"])} for w in words]
+    later: set[int] = set()
+    text, at = "", []
+    for w in words:
+        at.append((len(text), len(text) + len(w["w"])))
+        text += w["w"] + " "
+    for a, b, right, _ in namesmod.spans(text, names):
+        covered = [i for i, (x, y) in enumerate(at) if x < b and y > a]
+        for i in covered:
+            stems[i] |= {stem(w) for w in right.split()}
+        later.update(covered[1:])
+    return stems, later
+
+
+def passages(words: list[dict], groups: list[set[str]], names: dict | None = None) -> tuple[int, list[dict]]:
+    """(number of mentions, [{text, start, end}] one per sentence that has one), in time order; (0, []) if a term is
+    nowhere in the memo. The times are those of the heard words; the text is shown with the names written right."""
     allstems = set().union(*groups)
-    hit = [i for i, w in enumerate(words) if stem(w["w"]) in allstems]
+    stems, later = heard_stems(words, names or {})
+    if not all(any(g & s for s in stems) for g in groups):
+        return 0, []
+    hit = [i for i, s in enumerate(stems) if s & allstems]
+    mentions = len([i for i in hit if i not in later])
     out: list[dict] = []
     last_end = -1
     for i in hit:
@@ -107,25 +144,29 @@ def passages(words: list[dict], groups: list[set[str]]) -> tuple[int, list[dict]
         if b - a + 1 > MAX_WORDS:
             a, b = max(a, i - 15), min(b, i + 15)
         last_end = b
-        out.append({"text": " ".join(w["w"] for w in words[a:b + 1]), "start": words[a]["s"], "end": words[b]["e"]})
-    return len(hit), out
+        text = namesmod.apply(" ".join(w["w"] for w in words[a:b + 1]), names or {})
+        out.append({"text": text, "start": words[a]["s"], "end": words[b]["e"]})
+    return mentions, out
 
 
-def about(archive: Path, topic: str, since: date | None = None, today: date | None = None) -> list[dict]:
-    """[{memo, when, count, score, passages, audio, duration}] best first."""
+def about(archive: Path, topic: str, since: date | None = None, today: date | None = None,
+          names: dict | None = None) -> list[dict]:
+    """[{memo, when, count, score, passages, audio, duration}] best first. With `names` (names.py) a memo is found by a
+    name's right spelling even where a variant was heard."""
     today = today or date.today()
-    groups = terms(topic)
+    names = names or {}
+    groups = terms(namesmod.apply(topic, names))
     if not groups:
         return []
     results = []
-    for memo in candidates(archive, groups):
+    for memo in candidates(archive, groups, names):
         dt = when(memo)
         if dt is None or (since and dt.date() < since):
             continue
         f = archive / "audio" / (memo + SUFFIX)
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
-            count, ps = passages(data["words"], groups)
+            count, ps = passages(data["words"], groups, names)
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(f"stenographr: {f.name}: skipped ({type(e).__name__}: {e})", file=sys.stderr)
             continue

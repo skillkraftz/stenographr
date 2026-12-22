@@ -36,6 +36,8 @@ class Config:
     phone_port: int = 3111        # `stenographr phone` listens on 127.0.0.1 only; tailscale serve is the way in
     phone_max_mb: int = 200       # largest upload accepted
     phone_dashbeam_url: str = "http://127.0.0.1:3140"   # "Send to manager" posts a note's text to <url>/api/memo
+    # not a config key: names.toml in the folder of the config file in use (names.py)
+    names_file: Path = DEFAULT_PATH.with_name("names.toml")
 
 
 _SECTIONS = {
@@ -53,14 +55,14 @@ class ConfigError(Exception):
 
 def load(path: str | os.PathLike | None = None) -> Config:
     p = Path(path or os.environ.get("STENOGRAPHR_CONFIG") or DEFAULT_PATH)
-    cfg = Config()
+    cfg = Config(names_file=p.absolute().with_name("names.toml"))
     if not p.exists():
         return cfg
     try:
         data = tomllib.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:                   # ValueError: TOMLDecodeError and bad UTF-8
         raise ConfigError(f"cannot read the config {p}: {e}") from None
-    known = {f.name: f for f in fields(Config)}
+    known = {f.name: f for f in fields(Config) if f.name != "names_file"}
     for section, keys in data.items():
         if not isinstance(keys, dict):
             raise ConfigError(f"{p}: [{section}] must be a table")

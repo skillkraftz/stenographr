@@ -392,5 +392,27 @@ Find and cut any word said in a memo. Local only (nothing leaves the machine, no
   and the path printed under it as `  -> path`. An existing file is left as it is.
 - Decision: `docs/decisions/2026-12-09-about.md`.
 
+## 10. The names list
+
+Names the model mishears, written right. `names.toml` in the folder of the config file in use (normally `~/.config/stenographr/names.toml`):
+
+```toml
+# made-up examples
+"Quillbox"   = ["quill box", "quilt box"]
+"Blue Finch" = ["blue pinch"]
+```
+
+- **Matching** (`names.py`): only the listed variants, never fuzzy or automatic. Whole words (not inside another word, not across an apostrophe: `don` is not in `don't`), any case; spaces and hyphens between the words of a
+  variant count as the same; punctuation and a possessive `'s` stay. Where variants overlap the longest wins. A right spelling that is already in the text is left alone, also by a shorter variant inside it.
+  A variant listed under two names is not used. To fix only the capitals, list the right spelling as its own variant.
+- **Where:** every final text: `clip` transcripts, `notes`, `live` (the clean pass, and the live phrases as they are appended; the line in progress is not touched), phone notes (list, daily block, note file, delivery).
+  Not old files (nothing is rewritten), not typed titles, and not the word times: `.words.json`, `words.sqlite` and `words --find` keep what was heard, so clips line up.
+- **`about`:** the topic and the memos are matched through the list too: a memo where a variant was heard is found by the right name (and by a heard one), a name counts as one mention, and the printed sentences have the names written right.
+- **Changes:** the file is read again when it changes (no restart of the phone service). No file: nothing changes. A broken file (bad TOML, a value that is not a list of strings) is ignored and logged once in `steno.log`
+  (once per version of the file, per running program); a note is never lost or delayed by it.
+- **CLI:** `names` (list), `names add RIGHT HEARD [HEARD...]` (adds to an existing name; refuses a variant that belongs to another name), `names remove RIGHT|HEARD` (a name, else one variant; exit 1 if neither),
+  `names test "TEXT"` (prints it as it would be written). Writes are atomic (temp file, rename) and rewrite the file (hand-written comments are not kept); a broken file is never rewritten (exit 1).
+- Decision: `docs/decisions/2026-12-22-names-list.md`.
+
 ## Other decisions
 Design decisions are one file each in `docs/decisions/` (index: `docs/DECISIONS.md`).
