@@ -115,42 +115,24 @@ Only the variants you list are replaced (whole words, any case, space or hyphen 
 `stenographr keybinding install` adds the GNOME shortcut Ctrl+` = `stenographr live --toggle`; `remove` deletes only that entry.
 It is global, so it takes Ctrl+` from apps that use it.
 
-## Dictate from your phone
+## Voice notes from your phone
 
-(`stenographr phone --demo` shows the page with made-up notes and touches nothing real; `hyperbeam shots stenographr --demo` pictures every state.)
+Record with the mic in dashbeam. It hands the recording to `stenographr phone`, a small server on `127.0.0.1:3111`: the audio is kept as sent in `audio/`
+(`-phone.webm` / `-phone.m4a`), transcribed like laptop dictation (mode `phone`), added to the day's file and, when asked for, delivered to the manager or a ticket.
+Run it in a terminal (`stenographr phone`) or keep it running: `stenographr phone --install` (a systemd user service; `--remove` undoes it;
+`loginctl enable-linger $USER` once starts it without a login). It has no page of its own.
 
-| The list | Recording | A failed note |
-|---|---|---|
-| <img src="https://raw.githubusercontent.com/skillkraftz/stenographr/288e269c0fdfce0d2370ff37f944f839586f0146/docs/img/phone-list.png" width="240"> | <img src="https://raw.githubusercontent.com/skillkraftz/stenographr/288e269c0fdfce0d2370ff37f944f839586f0146/docs/img/phone-recording.png" width="240"> | <img src="https://raw.githubusercontent.com/skillkraftz/stenographr/288e269c0fdfce0d2370ff37f944f839586f0146/docs/img/phone-failed.png" width="240"> |
+```sh
+stenographr phone list                  # today's notes (--days 7 for a week)
+stenographr phone failed                # not transcribed or not delivered, any day, with why
+stenographr phone retry 3f2a9c1d        # transcribe it again, or deliver it again
+stenographr phone send 3f2a9c1d         # send its text to the manager
+stenographr phone title 3f2a9c1d "Call the plumber"
+```
 
-(Made-up notes from `stenographr phone --demo`.)
-
-`stenographr phone` is a small web page for dictating on the phone: the note lands in the day's file and its audio in `audio/`, like laptop
-dictation (mode `phone`). It listens on `127.0.0.1:3111` only; your phone reaches it over Tailscale, which provides the HTTPS that phones
-require for the microphone. Tailnet only, never Funnel.
-
-1. One time, if `tailscale serve` says access denied: `sudo tailscale set --operator=$USER`.
-2. `stenographr phone --tailscale` runs `tailscale serve --bg --https=443 http://127.0.0.1:3111` and prints the phone URL
-   (`https://<this machine>.<your tailnet>.ts.net/`). `stenographr phone --tailscale off` undoes it.
-3. Start the server: `stenographr phone` in a terminal, or, to have it always running, `stenographr phone --install`
-   (a systemd user service; `stenographr phone --remove` removes it).
-4. On the phone (Tailscale on) open the URL, allow the microphone, tap the red **Record** button (it turns into a dark **Stop**, with a red timer and a "Keep this screen open" banner) and **Stop**; the optional title field becomes the note's
-   `where` in the daily file. Add it to the home screen (browser menu: *Add to Home Screen*) to use it like an app.
-
-The upload returns at once; the text appears in the page's list when the transcription is done (CPU, same engine as `notes`). The page keeps
-the recording, retrying, until the server has saved it, even across a page reload. The original recording is kept as sent
-(`audio/<start>-phone.webm` from Android, `.m4a` from iPhone). If the transcription fails the audio stays, the daily block says `FAILED` and the note shows a red "Transcription failed" chip with a **Transcribe again** button; it runs the transcription again and replaces the FAILED block (one block per note, never two; the daily file is rewritten crash-safely, so a crash mid-replace leaves the old file intact).
-A blocked microphone or a failed action shows a banner with what to do (for the microphone: Settings → Site → Microphone → Allow). A **Yesterday** link above the list shows yesterday's notes (a note counts for the day it was saved, so one finished just after midnight is under Today). If the page is closed or reloaded while recording, the next visit uploads the cut-off recording by itself (with the title you had typed; if the phone is offline it offers Upload or Discard instead). Tap a note's title (or "+ Title") to rename it, also after it was saved; long notes show about six lines with **Show all**; a note stuck on "Transcribing…" for over 5 minutes (or 1.5 times the recording's length, if longer) offers **Transcribe again**. The footer shows the version.
-Each note (newest first) has two buttons side by side under its text: the outlined **Copy** puts the text on the phone's clipboard to paste into other apps (the text can also be
-selected by long-press), and the purple **Send to manager** (the title goes in front of the text) posts the
-note to dashbeam's memo inbox (`http://127.0.0.1:3140`, set `dashbeam_url` under `[phone]` to change it); the button then turns green and shows "Sent ✓ (to the manager)", and
-pressing it again asks ("Already sent. Tap to send again") before sending twice. If dashbeam is not running the button turns red, "Manager is offline. Tap to retry", and nothing is marked sent. An upload that carries the header `X-Deliver: manager` or `X-Deliver: task:<id>` (dashbeam's record widget sends it) is delivered
-automatically when its text is ready: to the memo inbox, or as a comment on that planbeam ticket (`/api/tasks/<id>/comment`). If dashbeam
-is down it is tried again (3 tries over ~10 min), then the page shows a red "Not delivered" chip and the Send button ("Send to manager (not delivered yet)") is there. `GET /api/notes` lists
-today's notes with `deliver` and `delivery` (`none|pending|retrying|sent|not_delivered`). Every finished note is also a plain text file with its time, title, duration and audio path:
-`<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title].txt` (the date is the day the note was saved; default `/data/transcripts/phone/...`). Notes that already exist get their file when the
-server starts, or with `stenographr phone --backfill`; an existing file is never overwritten.
-To have the service start without you being logged in, run `loginctl enable-linger $USER` once.
+The first few characters of an id are enough. A failed note keeps its audio, and its block in the daily file says `FAILED` until a retry replaces it. Every
+finished note is also a text file, `<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title].txt`. If dashbeam is down a delivery is tried 3 times over ~10 minutes,
+then listed by `phone failed`.
 
 ## update
 
@@ -176,7 +158,7 @@ mic = "scarlett-mic"
 channel = 1
 [phone]
 port = 3111                # `stenographr phone`
-# dashbeam_url = "http://127.0.0.1:3140"   # where Send to manager posts (/api/memo)
+# dashbeam_url = "http://127.0.0.1:3140"   # where notes are delivered (/api/memo)
 max_mb = 200               # largest upload
 ```
 

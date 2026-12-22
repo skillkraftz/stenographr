@@ -1,6 +1,7 @@
 ---
 id: 2026-12-05-phone-demo-mode
-status: implemented
+status: superseded
+collapsed_into: 2026-12-22-phone-page-retired
 topic: phone
 prs: []
 ---

@@ -1,6 +1,7 @@
 ---
 id: 2026-12-04-phone-send-to-manager
-status: implemented
+status: superseded
+collapsed_into: 2026-12-22-phone-page-retired
 topic: phone
 prs: []
 ---

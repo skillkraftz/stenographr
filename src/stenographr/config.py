@@ -33,7 +33,7 @@ class Config:
     max_gpu_util_pct: int = 30
     busy_processes: list[str] = field(default_factory=lambda: list(DEFAULT_BUSY))
     # [phone] (keys `port`, `max_mb`, `dashbeam_url`)
-    phone_port: int = 3111        # `stenographr phone` listens on 127.0.0.1 only; tailscale serve is the way in
+    phone_port: int = 3111        # `stenographr phone` listens on 127.0.0.1 only
     phone_max_mb: int = 200       # largest upload accepted
     phone_dashbeam_url: str = "http://127.0.0.1:3140"   # "Send to manager" posts a note's text to <url>/api/memo
     # not a config key: names.toml in the folder of the config file in use (names.py)

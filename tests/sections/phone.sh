@@ -38,7 +38,7 @@ waitfor() {    # waitfor ID STATUS: until the note has that status (max 20 s)
   for _ in $(seq 200); do [[ $(field "$1" status) == "$2" ]] && return 0; sleep 0.1; done; return 1
 }
 
-# ---- a note belongs to the day it was saved; a note state without status does not stop the server; the page template is filled in one pass
+# ---- a note belongs to the day it was saved; a note state without status does not stop the server
 stop; fresh; start ""
 YDAY=$(date -d yesterday +%F)
 printf '{"id": "sssssss1-0001", "start": "%sT23:58:00", "title": "Late one", "seconds": 300, "audio": "audio/x.webm", "status": "done", "text": "Across midnight.", "error": ""}' "$YDAY" > "$A/phone/sssssss1-0001.json"
@@ -52,20 +52,11 @@ printf '{"id": "tttttttt-0001", "start": "%sT10:00:00", "title": "No status", "s
 printf '{"id": "tttttttt-0002", "start": "%sT10:01:00", "title": "No status no text", "seconds": 5, "audio": "audio/none.webm"}' "$DAY" > "$A/phone/tttttttt-0002.json"
 stop; start ""
 check "a note state without status: the server starts, the note is done (it has text) or queued again (it has none), and the log says so" '[[ $(field tttttttt-0001 status) == done && $(field tttttttt-0001 text) == "Has text." ]] && [[ $(curl -s -o /dev/null -w %{http_code} $URL/api/notes) == 200 ]] && grep -q "tttttttt-0001.json has no valid status: treated as done" "$LOG" && grep -q "tttttttt-0002.json has no valid status: treated as queued" "$LOG"'
-printf '{"id": "uuuuuuuu-0001", "start": "%sT10:02:00", "title": "x/*OFFSET*/0y /*NOTES*/[] z", "seconds": 5, "audio": "audio/x.webm", "status": "done", "text": "T", "error": ""}' "$DAY" > "$A/phone/uuuuuuuu-0001.json"
-stop; start ""
-check "the page template is filled in one pass: a title that looks like a placeholder stays as it is, the real ones are filled" 'P=$(curl -s $URL/); [[ $(grep -o "x/\*OFFSET\*/0y" <<<"$P" | wc -l) == 1 ]] && grep -q "OFFSET = 0, VERSION" <<<"$P" && grep -q "x/\*OFFSET\*/0y /\*NOTES\*/\[\] z" <<<"$P"'
-
 # ---- upload: audio saved, text appended in the session format
 stop; fresh; start ""
 check "listens on 127.0.0.1 only" 'ss -ltn | grep -q "127.0.0.1:$PORT " && ! ss -ltn | grep -qE "(0.0.0.0|\*|\[::\]):$PORT "'
-check "GET / serves the page, manifest and icon" '[[ $(curl -s $URL/ | grep -c "MediaRecorder") -ge 1 && $(curl -s $URL/manifest.webmanifest | grep -c standalone) == 1 && $(curl -s $URL/icon-192.png | head -c 4 | tail -c 3) == PNG ]]'
-if command -v node >/dev/null; then       # the page's script against stub browser objects: tests/page-test.js
-  node "$PROJECT/tests/page-test.js" "$URL" > "$W/page.out" 2>&1
-  while IFS= read -r l; do case $l in "ok   "*) ok "page script: ${l#ok   }";; *) bad "page script: ${l#FAIL }";; esac; done < "$W/page.out"
-  check "page script: the node checks ran" '[[ $(grep -c "^ok" "$W/page.out") -ge 4 ]]'
-else echo "  (no node here: the page script checks are skipped)"; fi
-check "the page has a Copy button per note and selectable text"'curl -s $URL/ | grep -q "class=\"copy" && curl -s $URL/ | grep -q "user-select:text"'
+check "GET / answers one line that says to record in dashbeam; the page, manifest and icons are gone" 'R=$(curl -s -D "$W/h" $URL/); [[ $R == *"record in dashbeam"* && $(wc -l <<<"$R") == 1 && $R != *"<"* ]] && grep -qi "content-type: text/plain" "$W/h" && for p in manifest.webmanifest icon-192.png icon-512.png apple-touch-icon.png; do [[ $(curl -s -o /dev/null -w %{http_code} $URL/$p) == 404 ]] || exit 1; done'
+check "/version stays" '[[ -n $(curl -s $URL/version) && $(curl -s -o /dev/null -w %{http_code} $URL/version) == 200 ]]'
 check "Android webm: 200, audio kept as sent in audio/*-phone.webm" '[[ $(post "$W/fx/android.webm" aaaaaaaa-0001 audio/webm "Shopping list") == 200 ]] && [[ $(ls "$A/audio" | grep -cE "^[0-9-]{17}-phone\.webm$") == 1 ]] && cmp -s "$W/fx/android.webm" "$A"/audio/*-phone.webm'
 check "Android webm: transcribed, state done, text in the list" 'waitfor aaaaaaaa-0001 done && [[ $(field aaaaaaaa-0001 text) == "Phone note text." ]]'
 check "daily file: one phone block, in the format of the other sessions" '[[ $(grep -c "^start:" "$DAILY") == 1 ]] && grep -qE "^start: $DAY [0-9:]{8} · phone · Shopping list · audio/[0-9-]{17}-phone\.webm$" "$DAILY" && grep -qE "^\[[0-9:]{8}\] Phone note text\.$" "$DAILY" && tail -1 "$DAILY" | grep -qE "^end: $DAY [0-9:]{8} · 2s · ok$"'
@@ -114,7 +105,7 @@ check "transcribe again: a failed note goes back in the queue (200), is run agai
 check "transcribe again that fails again: the one FAILED block stays one (not a second block)" '[[ $(grep -c "^start:" "$DAILY") == 1 && $(grep -c "FAILED" "$DAILY") == 1 && $(grep -c "^end:" "$DAILY") == 1 ]]'
 check "transcribe again that works: the FAILED block is replaced by the transcript" 'stop; FAKE_ENGINE_FAIL= start ""; [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/eeeeeeee-0004/retry) == 200 ]] && waitfor eeeeeeee-0004 done && [[ $(grep -c "^start:" "$DAILY") == 1 && $(grep -c "FAILED" "$DAILY") == 0 && $(grep -c "^end:.* · ok$" "$DAILY") == 1 ]] && grep -qE "^\[[0-9:]+\] " "$DAILY"'
 check "transcribe again: refused with 409 for a note that did not fail" 'stop; fresh; start ""; post "$W/fx/android.webm" eeeeeeee-0005 audio/webm >/dev/null; waitfor eeeeeeee-0005 done && [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/eeeeeeee-0005/retry) == 409 ]]'
-check "yesterday: /api/notes?day=yesterday is another list (empty here), the page knows ?day=yesterday and shows the version" '[[ $(curl -s "$URL/api/notes?day=yesterday") == "[]" && $(curl -s "$URL/?day=yesterday" | grep -c "const OFFSET = 1") == 1 && $(curl -s "$URL/" | grep -c "const OFFSET = 0") == 1 ]]'
+check "yesterday: /api/notes?day=yesterday is another list (empty here)" '[[ $(curl -s "$URL/api/notes?day=yesterday") == "[]" ]]'
 check "title edit: a saved note's title changes in its state file and its text file (the file is renamed), 404 for an unknown note, 400 for a bad body" 'PDX=$A/phone/$DAY; [[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"title\":\"New  name\"}" $URL/api/notes/eeeeeeee-0005/title) == 200 && $(field eeeeeeee-0005 title) == "New name" && $(ls "$PDX" | wc -l) == 1 ]] && F=$(ls "$PDX"/*-new-name.txt) && [[ $(sed -n 1p "$F") == *" · New name · "* && $(sed -n 3p "$F") == "Phone note text." ]] && [[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"title\":\"x\"}" $URL/api/notes/nnnnnnnn-9999/title) == 404 && $(curl -s -o /dev/null -w %{http_code} -X POST -d "[1]" $URL/api/notes/eeeeeeee-0005/title) == 400 ]] && [[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"title\":\"\"}" $URL/api/notes/eeeeeeee-0005/title) == 200 && $(ls "$PDX" | wc -l) == 1 && -n $(ls "$PDX"/??-??-??.txt) ]]'
 check "stuck note: working for more than 5 minutes is reported as stuck and can be transcribed again; a fresh working note is refused (409)" '"$PY" - "$A" <<"PY"
 import sys, threading, queue, time
@@ -149,10 +140,9 @@ stop; fresh; : > "$W/hang"; FAKE_ENGINE_HANG="$W/hang" STENO_PHONE_TIMEOUT_SECS=
 post "$W/fx/android.webm" hhhhhhhh-0001 audio/webm "Hangs" 2 >/dev/null
 post "$W/fx/android.webm" hhhhhhhh-0002 audio/webm "Next" 2 >/dev/null
 rm -f "$W/hang.gone"
-check "hung attempt: killed after the timeout, the note is failed with 'took too long: tap Transcribe again' (also in the daily file and steno.log), no process left hanging" 'waitfor hhhhhhhh-0001 failed && [[ $(field hhhhhhhh-0001 error) == "took too long: tap Transcribe again" ]] && grep -q "FAILED: took too long: tap Transcribe again" "$DAILY" && grep -q "ERROR hhhhhhhh-0001 attempt 0 took too long" "$LOG"'
+check "hung attempt: killed after the timeout, the note is failed with 'took too long (try: stenographr phone retry)' (also in the daily file and steno.log), no process left hanging" 'waitfor hhhhhhhh-0001 failed && [[ $(field hhhhhhhh-0001 error) == "took too long (try: stenographr phone retry)" ]] && grep -q "FAILED: took too long (try: stenographr phone retry)" "$DAILY" && grep -q "ERROR hhhhhhhh-0001 attempt 0 took too long" "$LOG"'
 check "hung attempt: the next queued note is not blocked (it hangs too while the flag exists, then is killed too); with the flag gone, Transcribe again works" 'waitfor hhhhhhhh-0002 failed && rm "$W/hang" && [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/hhhhhhhh-0001/retry) == 200 ]] && waitfor hhhhhhhh-0001 done && [[ $(field hhhhhhhh-0001 text) == "Phone note text." ]] && [[ $(curl -s -o /dev/null -w %{http_code} -X POST $URL/api/notes/hhhhhhhh-0002/retry) == 200 ]] && waitfor hhhhhhhh-0002 done'
 stop; fresh; start ""
-check "the page: banner for a blocked microphone, Transcribe again, purple Send, empty text, Title (optional)" 'P=$(curl -s $URL/); for w in "Settings → Site → Microphone → Allow" "Transcribe again" "Manager is offline. Tap to retry" "Already sent. Tap to send again" "Nothing yet. Tap Record and talk." "Title (optional)" "#b48cff"; do grep -qF "$w" <<<"$P" || exit 1; done'
 
 # ---- a restart picks up what was still queued
 stop; fresh; mkdir -p "$A/audio" "$A/phone"; cp "$W/fx/android.webm" "$A/audio/$DAY-101010-phone.webm"
@@ -251,7 +241,6 @@ dashbeam_url = \"http://127.0.0.1:$FDPORT\""
 post "$W/fx/android.webm" mmmmmmmm-0001 audio/webm "groceries" >/dev/null; post "$W/fx/android.webm" mmmmmmmm-0002 audio/webm "" >/dev/null
 waitfor mmmmmmmm-0001 done; waitfor mmmmmmmm-0002 done
 send() { curl -s -o "$W/send.out" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"tag\": \"$2\"}" "$URL/api/notes/$1/send"; }
-check "the page has one Send to manager button and no tag chips; auto-delivered notes read Sent (to the manager / comment on #N)" 'curl -s $URL/ | grep -q "Send to manager" && ! curl -s $URL/ | grep -q "data-tag=" && ! curl -s $URL/ | grep -q "class=\"tags\"" && curl -s $URL/ | grep -q "comment on #" && curl -s $URL/ | grep -q "to the manager"'
 check "send: 200, dashbeam got {text, tag, source: steno}, the title in front of the text" '[[ $(send mmmmmmmm-0001 manager) == 200 ]] && "$PY" - "$W" <<"PY"
 import json, sys
 m = [json.loads(l) for l in open(sys.argv[1] + "/memos")]
@@ -350,7 +339,6 @@ stop; fresh; start ""
 mkdir -p "$DAILY"                                   # the daily file cannot be written (a directory is in the way)
 post "$W/fx/android.webm" yyyyyyyy-0001 audio/webm "Not in daily" >/dev/null; waitfor yyyyyyyy-0001 done
 check "the daily file cannot be written: the note is done but marked not in the daily file (list: daily false), logged" '[[ $(field yyyyyyyy-0001 text) == "Phone note text." && $(field yyyyyyyy-0001 daily) == False ]] && grep -q "ERROR yyyyyyyy-0001 could not write the daily file" "$LOG"'
-check "the page says it: done, not in the daily file" 'curl -s $URL/ | grep -q "Not in the daily file"'
 rmdir "$DAILY"
 check "once the daily file can be written the worker writes the block by itself (retried), exactly once, and the note says daily true" 'for _ in $(seq 100); do [[ -f $DAILY ]] && break; sleep 0.2; done; sleep 1; [[ $(grep -c "^start:" "$DAILY") == 1 ]] && grep -q "Phone note text\." "$DAILY" && [[ $(field yyyyyyyy-0001 daily) == True ]]'
 stop
@@ -370,7 +358,7 @@ assert list(n.values()).count(10) == 1 and n[f"/proc/{pid}/task/{pid}/stat"] == 
 PY'
 stop
 
-# ---- phone --install / --remove / --tailscale
+# ---- phone --install / --remove
 export XDG_CONFIG_HOME=$W/xdg FAKE_SYSTEMCTL_LOG=$W/sysctl.log FAKE_TS_LOG=$W/ts.log; : > "$W/sysctl.log"; : > "$W/ts.log"
 steno phone --install > "$W/inst.out" 2>&1; echo $? > "$W/rc"
 U=$XDG_CONFIG_HOME/systemd/user/stenographr-phone.service
@@ -378,22 +366,52 @@ check "--install: unit written (runs 'stenographr ... phone'), enabled and start
 check "--install: restarts only after 10 s (a /data that is not mounted yet must not exhaust the start limit)" 'grep -qx "RestartSec=10" "$U"'
 steno phone --remove > "$W/rem.out" 2>&1
 check "--remove: service disabled, unit file gone; remove again says not installed" '[[ ! -e $U ]] && grep -q "disable --now stenographr-phone.service" "$W/sysctl.log" && steno phone --remove | grep -q "not installed"'
-steno phone --tailscale > "$W/ts.out" 2>&1; echo $? > "$W/rc"
-check "--tailscale: serve --bg --https=443 http://127.0.0.1:3111 (no funnel), prints the phone URL" '[[ $(cat "$W/rc") == 0 ]] && grep -qx "serve --bg --https=443 http://127.0.0.1:3111" "$W/ts.log" && ! grep -qi funnel "$W/ts.log" && grep -q "https://fake-host.tail0000.ts.net/" "$W/ts.out"'
-steno phone --tailscale off > "$W/ts.out" 2>&1
-check "--tailscale off: serve --https=443 off" 'grep -qx "serve --https=443 off" "$W/ts.log"'
-FAKE_TS_DENY=1 steno phone --tailscale > "$W/ts.out" 2>&1; echo $? > "$W/rc"
-check "--tailscale without operator rights: exit 1 and prints the sudo command" '[[ $(cat "$W/rc") == 1 ]] && grep -qF "sudo tailscale set --operator=\$USER" "$W/ts.out"'
 
-# ---- demo mode: made-up notes, nothing real touched
-stop; fresh; mkconf ""; : > "$W/srv.out"
-steno phone --demo --port 0 > "$W/srv.out" 2> "$W/srv.err" & SPID=$!
-for _ in $(seq 100); do grep -q "made-up notes on" "$W/srv.out" && break; sleep 0.1; done
-URL=http://127.0.0.1:$(grep -o ':[0-9]*  ' "$W/srv.out" | tr -d ': ')
-check "demo: the list has notes of every kind (done, sent, working, queued, failed) and no real archive was created" 'L=$(curl -s $URL/api/notes); [[ $(grep -o "\"status\": \"done\"" <<<"$L" | wc -l) == 9 && $L == *"\"status\": \"failed\""* && $L == *"\"status\": \"queued\""* && $L == *"\"status\": \"working\""* && $L == *"\"to\": \"task:42\""* && ! -e $A ]]'
-check "demo: Send to manager works, and fails like a dashbeam that is down for the note titled Send will fail" '[[ $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"tag\":\"manager\"}" $URL/api/notes/demo-note-0002/send) == 200 && $(curl -s -o /dev/null -w %{http_code} -X POST -d "{\"tag\":\"manager\"}" $URL/api/notes/demo-note-0011/send) == 502 ]]'
-check "demo: the page knows ?state= (empty, recording, mic-error, pending, sending, send-error, send-armed, copied)" '[[ $(curl -s "$URL/?state=empty" | grep -c "STATE === ") -ge 8 ]]'
+# ---- what the page could do, from the terminal: list, failed, retry, send, title
+stop; fresh; : > "$W/memos"; rm -f "$W/memos.down" "$W/memos.comments"
+"$PY" "$PROJECT/tests/fakedashbeam.py" "$W/memos" > "$W/fd.port" & FDPID=$!
+for _ in $(seq 100); do [[ -s $W/fd.port ]] && break; sleep 0.1; done; FDPORT=$(cat "$W/fd.port")
+FDCONF="[phone]
+dashbeam_url = \"http://127.0.0.1:$FDPORT\""
+ph() { steno phone --port "$PORT" "$@" > "$W/ph.out" 2> "$W/ph.err"; echo $? > "$W/rc"; }
+export STENO_PHONE_RETRY_SECS=0.2
+FAKE_ENGINE_FAIL=1 start "$FDCONF"
+ph failed
+check "phone failed with nothing wrong: exit 0, says so" '[[ $(cat "$W/rc") == 0 && ! -s $W/ph.out ]] && grep -q "no failed notes" "$W/ph.err"'
+postd clifail1-0001 manager >/dev/null; waitfor clifail1-0001 failed; waitdel clifail1-0001 not_delivered
+ph failed
+check "phone failed lists a note that could not be transcribed: id, date, why, audio path" '[[ $(cat "$W/rc") == 0 ]] && grep -qE "^clifail1-0001  $DAY [0-9:]{5}  not transcribed: transcription failed$" "$W/ph.out" && grep -qE "^    audio: $A/audio/.*-phone\.webm$" "$W/ph.out"'
+stop; FAKE_ENGINE_FAIL= start "$FDCONF"
+ph retry clifail
+check "phone retry ID (a prefix is enough): transcribed again and delivered; gone from the failed list" '[[ $(cat "$W/rc") == 0 ]] && grep -q "queued to be transcribed again" "$W/ph.out" && waitdel clifail1-0001 sent && ph failed && [[ ! -s $W/ph.out && $(wc -l < "$W/memos") == 1 ]]'
+touch "$W/memos.down"; : > "$W/memos"
+postd clideli2-0002 task:9 "Plumber" >/dev/null; waitdel clideli2-0002 not_delivered
 stop
+ph failed
+check "phone failed works with the service stopped: a note not delivered, with where and why" '[[ $(cat "$W/rc") == 0 ]] && grep -qE "^clideli2-0002 .* \[Plumber\]  not delivered to task:9: HTTPError" "$W/ph.out"'
+ph retry clideli2-0002
+check "retry with the service stopped: exit 1, says to start it, no traceback" '[[ $(cat "$W/rc") == 1 ]] && grep -q "systemctl --user start stenographr-phone" "$W/ph.err" && ! grep -q Traceback "$W/ph.err"'
+start "$FDCONF"; rm "$W/memos.down"
+ph retry clideli2-0002
+check "phone retry on a note that was not delivered: delivered again to its own target (the ticket comment), not transcribed again" '[[ $(cat "$W/rc") == 0 ]] && grep -q "will be delivered again" "$W/ph.out" && waitdel clideli2-0002 sent && grep -q "\"task\": 9" "$W/memos.comments" && [[ $(grep -c "clideli2-0002 finish:" "$LOG") == 1 && ! -s $W/memos ]]'
+ph send clideli2-0002
+check "phone send of an already sent note: refused without --again" '[[ $(cat "$W/rc") == 1 && ! -s $W/memos ]] && grep -q "already sent to task:9" "$W/ph.err"'
+ph send clideli2-0002 --again
+check "phone send --again: the text goes to the manager" '[[ $(cat "$W/rc") == 0 && $(tail -1 "$W/memos") == *"Plumber: Phone note text."* ]]'
+ph title clideli2-0002 "Call the plumber"
+check "phone title ID TEXT renames the note and its text file" '[[ $(cat "$W/rc") == 0 && $(field clideli2-0002 title) == "Call the plumber" ]] && ls "$A/phone/$DAY"/*-call-the-plumber.txt >/dev/null'
+ph list
+check "phone list: today\'s notes with id, status, where it went and the start of the text" '[[ $(cat "$W/rc") == 0 && $(wc -l < "$W/ph.out") == 2 ]] && grep -qE "^clideli2-0002 .* \[Call the plumber\]  done, sent to manager  Phone note text\.$" "$W/ph.out"'
+ph retry clideli2-0002
+check "retry of a note with nothing to retry: exit 1 with the service\'s reason" '[[ $(cat "$W/rc") == 1 ]] && grep -q "only a failed or stuck note" "$W/ph.err"'
+ph retry nosuchid; A1=$(cat "$W/rc"); ph retry c; A2=$(cat "$W/rc"); ph retry
+check "unknown id or too short a prefix: exit 1; retry without an id: exit 2" '[[ $A1 == 1 && $A2 == 1 && $(cat "$W/rc") == 2 ]]'
+unset STENO_PHONE_RETRY_SECS
+stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
+
+steno phone --tailscale > "$W/ts.out" 2>&1; echo $? > "$W/rc"; timeout 10 "$PY" -m stenographr.cli phone --demo --port 0 > "$W/demo.out" 2>&1; DRC=$?
+check "--tailscale and --demo are gone (exit 2), tailscale is never run" '[[ $(cat "$W/rc") == 2 && $DRC == 2 && ! -s $W/ts.log ]]'
+
 # an unreadable state file (empty after a power cut): its audio is found again and transcribed, one block
 stop; fresh; start ""
 post "$W/fx/android.webm" yyyyyyyy-0001 audio/webm "Cut" >/dev/null; waitfor yyyyyyyy-0001 done; stop

@@ -170,17 +170,18 @@ def cmd_recall(args) -> int:
 
 def cmd_phone(args) -> int:
     from . import phone, phone_ctl
-    if args.demo:       # made-up notes, no config, no archive, no engine
-        from . import phone_demo
-        return phone_demo.run(args.port if args.port is not None else 3111, _version())
     cfg, log = _cfg_log(args)
     port = args.port or cfg.phone_port
     if args.install:
         return phone_ctl.install(args.config)
     if args.remove:
         return phone_ctl.remove()
-    if args.tailscale:
-        return phone_ctl.tailscale(args.tailscale, port)
+    if args.action:
+        from . import phone_cli
+        return phone_cli.run(cfg, args.action, args.args, port, args.days, args.again)
+    if args.args:
+        print(f"stenographr: unexpected {' '.join(args.args)!r}", file=sys.stderr)
+        return 2
     if not _archive_ok(cfg):
         return 1
     if args.backfill:
@@ -354,15 +355,18 @@ def main(argv: list[str] | None = None) -> int:
     k = sub.add_parser("keybinding", help="install/remove the Ctrl+` GNOME shortcut for live --toggle")
     k.add_argument("action", choices=["install", "remove"])
     k.set_defaults(fn=cmd_keybinding)
-    ph = sub.add_parser("phone", help="web page for dictating on a phone: the note and its audio land here (foreground; 127.0.0.1 only)")
+    ph = sub.add_parser("phone", help="take voice notes from dashbeam (foreground server, 127.0.0.1 only); list, failed, retry, send, title")
+    ph.add_argument("action", nargs="?", choices=["list", "failed", "retry", "send", "title"],
+                    help="none: run the server. list: recent notes; failed: notes not transcribed or delivered; "
+                         "retry ID; send ID (to the manager); title ID TEXT")
+    ph.add_argument("args", nargs="*", metavar="ID", help="the note's id (or its first characters) for retry/send/title")
+    ph.add_argument("--days", type=int, default=1, help="with list: this many days back (default 1: today)")
+    ph.add_argument("--again", action="store_true", help="with send: also a note that was already sent")
     ph.add_argument("--port", type=int, help="default: config [phone] port (3111); 0 = any free port")
     ph.add_argument("--install", action="store_true", help="install and start a systemd user service for `phone`")
     ph.add_argument("--remove", action="store_true", help="stop and remove that service")
-    ph.add_argument("--tailscale", nargs="?", const="on", choices=["on", "off"],
-                    help="`tailscale serve` the page on the tailnet (HTTPS, never Funnel); `off` undoes it")
     ph.add_argument("--backfill", action="store_true", help="write the text file (<archive>/phone/<day>/) of every finished note that lacks one, then exit (also done at server start)")
     ph.add_argument("--device", choices=["cpu", "gpu", "auto"], help="default: cpu (config [device] device overrides)")
-    ph.add_argument("--demo", action="store_true", help="serve the page with made-up notes (for screenshots); touches no config, archive or service")
     ph.set_defaults(fn=cmd_phone)
     w = sub.add_parser("words", help="word timings of a memo (AUDIO -> <stem>.words.json), a search index over them, and cutting words out")
     w.add_argument("audio", nargs="?", help="audio file; writes <stem>.words.json next to it")
