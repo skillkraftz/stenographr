@@ -21,6 +21,7 @@ import numpy as np
 
 from . import audio as audiomod
 from . import clipboard, daily
+from . import names as namesmod
 from .log import Log
 from .config import mic_hint
 from .record import Down3, channel_of, mic_exists, recorder_cmd
@@ -158,9 +159,10 @@ def _live(cfg, log: Log, requested: str, name: str, mode: str, where: str, targe
             if not s["text"].strip():
                 continue
             when = t0 + dt.timedelta(seconds=s["start"])
-            sess.line(s["text"], when)
-            texts.append(s["text"])
-            on_sentence(s["text"])
+            text = namesmod.correct(cfg, log, s["text"])
+            sess.line(text, when)
+            texts.append(text)
+            on_sentence(text)
 
     stream = None
     try:

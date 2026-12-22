@@ -6,6 +6,7 @@ import time
 
 from . import clip as clipmod
 from . import device as devmod
+from . import names as namesmod
 from .engines import gpu_runtime_available, make_engine, make_stream_engine
 from .log import Log
 
@@ -67,8 +68,10 @@ def pick_device(cfg, log: Log, name: str, requested: str) -> str:
     return decision.device
 
 
-def transcribe_audio(cfg, log: Log, engines: Engines, name: str, audio, requested: str, method: str = "transcribe"):
-    """Whole-recording transcription. A failed GPU run is redone on the CPU. Returns (segments, device)."""
+def transcribe_audio(cfg, log: Log, engines: Engines, name: str, audio, requested: str, method: str = "transcribe",
+                     names: bool = True):
+    """Whole-recording transcription. A failed GPU run is redone on the CPU. Returns (segments, device).
+    The text has the names list applied (names.py), except for `transcribe_words`: word times keep what was heard."""
     device = engines.decided or pick_device(cfg, log, name, requested)
     segments = None
     while segments is None:
@@ -87,4 +90,6 @@ def transcribe_audio(cfg, log: Log, engines: Engines, name: str, audio, requeste
     run = t2 - t1
     log.info(name, f"timing: device={device} audio={audio_s:.1f}s transcribe={run:.2f}s "
                    f"rtf={run / audio_s if audio_s else 0:.4f}")
+    if names and method != "transcribe_words":
+        segments = namesmod.correct_segments(cfg, log, segments)
     return segments, device

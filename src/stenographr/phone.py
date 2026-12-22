@@ -34,6 +34,7 @@ from pathlib import Path
 from . import audio as audiomod
 from . import clip as clipmod
 from . import daily, phone_page
+from . import names as namesmod
 from .log import Log
 from .runner import Engines, transcribe_audio
 
@@ -75,7 +76,7 @@ def _child(cfg, log_path, requested: str, conn) -> None:
         try:
             audio = clipmod.extract_audio(Path(path))
             engines.decide(requested, NAME)
-            segs, _ = transcribe_audio(cfg, log, engines, nid, audio, requested, method="transcribe_long")
+            segs, _ = transcribe_audio(cfg, log, engines, nid, audio, requested, method="transcribe_long", names=False)  # the server applies them
             conn.send(("ok", [dict(s) for s in segs], len(audio) / clipmod.SR))
         except Exception as e:                           # noqa: BLE001
             conn.send(("err", f"{type(e).__name__}: {e}"))
@@ -625,6 +626,7 @@ class Store:
         if n.get("retry"):
             self.update(nid, retry=False)
         segs, seconds = tr.run(nid, self.cfg.archive / n["audio"], attempt_timeout(n))
+        segs = namesmod.correct_segments(self.cfg, self.log, segs)    # here, not in the child: a broken list is logged once
         lines = [(start + dt.timedelta(seconds=s["start"]), s["text"].strip()) for s in segs if s["text"].strip()]
         status = daily.ok(no_speech=not lines)
         if not self._finish(nid, mine, start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], lines, seconds, status),
