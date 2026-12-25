@@ -32,10 +32,11 @@ class Config:
     vram_margin_mib: int = 500
     max_gpu_util_pct: int = 30
     busy_processes: list[str] = field(default_factory=lambda: list(DEFAULT_BUSY))
-    # [phone] (keys `port`, `max_mb`, `dashbeam_url`)
+    # [phone] (keys `port`, `max_mb`, `dashbeam_url`, `allow_tailnet`)
     phone_port: int = 3111        # `stenographr phone` listens on 127.0.0.1 only
     phone_max_mb: int = 200       # largest upload accepted
     phone_dashbeam_url: str = "http://127.0.0.1:3140"   # "Send to manager" posts a note's text to <url>/api/memo
+    phone_allow_tailnet: bool = False   # False: a request that came through `tailscale serve` (proxy headers / *.ts.net Host) is refused
     # not a config key: names.toml in the folder of the config file in use (names.py)
     names_file: Path = DEFAULT_PATH.with_name("names.toml")
 
@@ -45,7 +46,7 @@ _SECTIONS = {
     "engine": {"engine", "num_threads", "batch_size"},
     "dictation": {"mic", "channel"},
     "device": {"device", "vram_need_mib", "vram_margin_mib", "max_gpu_util_pct", "busy_processes"},
-    "phone": {"port", "max_mb", "dashbeam_url"},
+    "phone": {"port", "max_mb", "dashbeam_url", "allow_tailnet"},
 }
 
 
@@ -76,7 +77,7 @@ def load(path: str | os.PathLike | None = None) -> Config:
             dflt = getattr(cfg, k)
             want = str if isinstance(dflt, Path) else type(dflt)
             if not isinstance(v, want) or (want is int and isinstance(v, bool)):
-                raise ConfigError(f"{p}: [{section}] {k} must be {dict([(str, 'a string'), (int, 'a number'), (list, 'a list')])[want]}")
+                raise ConfigError(f"{p}: [{section}] {k} must be {dict([(str, 'a string'), (int, 'a number'), (list, 'a list'), (bool, 'true or false')])[want]}")
             if k == "busy_processes" and not all(isinstance(x, str) for x in v):
                 raise ConfigError(f"{p}: [{section}] {k} must be a list of strings")
             if k in ("models", "archive"):

@@ -23,7 +23,7 @@ downloaded once, by hand). Read the SPEC.md section for what you change, and upd
 | `src/stenographr/live_ui.py` | The Textual screen (view only): draws what the flow says, passes keys and buttons to it |
 | `src/stenographr/daily.py`, `recall.py` | Session blocks in the daily/notes files (writer, `block_text` for whole blocks, parser); `recall` (read-only) |
 | `src/stenographr/record.py`, `audio.py` | `pw-record` command and mic checks; session Opus audio |
-| `src/stenographr/phone.py`, `phone_cli.py`, `phone_ctl.py` | `phone`: web server on 127.0.0.1 for dashbeam's mic (upload -> `audio/` -> worker queue -> daily block; no page); `phone list/failed/retry/send/title`; `--install`/`--remove` (systemd user service) |
+| `src/stenographr/phone.py`, `phone_cli.py`, `phone_ctl.py` | `phone`: web server on 127.0.0.1 for dashbeam's mic (upload -> `audio/` -> worker queue -> daily block -> word times; no page; refuses `tailscale serve` requests unless `allow_tailnet`; 507/503 limits); `phone list/failed/retry/send/title`; `--install`/`--remove` (systemd user service) |
 | `src/stenographr/words.py` | `words`: tokens -> word times, `<stem>.words.json`, `words.sqlite` index, `--find`, `--export` (snap + fades), `--backfill` |
 | `src/stenographr/names.py` | The names list (`names.toml` next to the config): misheard names written right in every final text (not in word times); `names` |
 | `src/stenographr/about.py` | `about TOPIC`: stemmed all-words search over the word index, sentences around hits, `--since`, `--clips` (read-only) |
@@ -54,6 +54,7 @@ New checks must fail on the code they guard.
 - Transcripts are `.txt`, never `.md`. `clip` never overwrites a transcript (refuses, prints the `rm`, exit 1). Archive folders are flat.
 - Timestamps `[HH:MM:SS]` go only in the daily/notes files, never in terminal output, typed text, clipboard or recall output.
 - Session audio in `<archive>/audio/` is never deleted or overwritten; an audio failure never stops a session.
+- The archive is private: every command but `update` runs with umask 077 (new files 0600, folders 0700).
 - Record only from the configured mic node; only one instance records at a time. `live` never types into other windows except a Claude pane via `tmux send-keys -l`; **Claude send** is the ONLY place Enter is pressed.
 - Load the engine once per device per run (`Engines`), once per session for `notes`; `phone` loads it per burst of notes and drops it when the queue is empty. Don't hardcode Parakeet outside its engine module.
 - `notes`, `live` and `phone` default to the CPU; `clip` stays auto. GPU: if enabling it needs sudo, a system CUDA install or >~2 GB of downloads, stop and report.

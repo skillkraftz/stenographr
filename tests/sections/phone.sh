@@ -34,6 +34,7 @@ post() {       # post FILE ID CONTENT-TYPE [TITLE] [SECONDS]: prints the HTTP st
 field() {      # field ID NAME: one field of today's note list
   curl -s "$URL/api/notes" | "$PY" -c 'import sys,json; print(next((n[sys.argv[2]] for n in json.load(sys.stdin) if n["id"]==sys.argv[1]), ""))' "$1" "$2"
 }
+naudio() { ls "$A/audio" 2>/dev/null | grep -vc '\.words\.json$'; }    # the audio files (not the word times made after each note)
 waitfor() {    # waitfor ID STATUS: until the note has that status (max 20 s)
   for _ in $(seq 200); do [[ $(field "$1" status) == "$2" ]] && return 0; sleep 0.1; done; return 1
 }
@@ -66,7 +67,7 @@ p = daily.parse_sessions(open(sys.argv[1]).read())
 assert len(p)==1 and p[0].mode==\"phone\" and p[0].where==\"Shopping list\" and p[0].audio.endswith(\"-phone.webm\") and p[0].text==\"Phone note text.\" and p[0].status==\"ok\", p
 " "$DAILY"'
 check "iPhone mp4 (aac): 200, kept as audio/*-phone.m4a, transcribed" '[[ $(post "$W/fx/iphone.mp4" bbbbbbbb-0002 audio/mp4) == 200 ]] && waitfor bbbbbbbb-0002 done && ls "$A/audio" | grep -qE "^[0-9-]{17}-phone(-2)?\.m4a$" && [[ $(grep -c "^start:" "$DAILY") == 2 ]] && grep -q " · phone · unknown · audio/" "$DAILY"'
-check "the same note id again (a retry): answered, nothing saved twice" '[[ $(post "$W/fx/iphone.mp4" bbbbbbbb-0002 audio/mp4) == 200 ]] && [[ $(ls "$A/audio" | wc -l) == 2 && $(grep -c "^start:" "$DAILY") == 2 ]]'
+check "the same note id again (a retry): answered, nothing saved twice" '[[ $(post "$W/fx/iphone.mp4" bbbbbbbb-0002 audio/mp4) == 200 ]] && [[ $(naudio) == 2 && $(grep -c "^start:" "$DAILY") == 2 ]]'
 check "steno.log has the upload and the finish" 'grep -q "INFO  aaaaaaaa-0001 upload saved: audio/" "$LOG" && grep -q "INFO  aaaaaaaa-0001 finish: 1 lines, ok" "$LOG"'
 check "no upload leftovers in phone/" '[[ -z $(ls -A "$A/phone" | grep -vE "\.json$|^[0-9]{4}-") ]]'
 
@@ -169,7 +170,7 @@ s.sendall(b"POST /api/notes HTTP/1.1\r\nHost: x\r\nX-Note-Id: hhhhhhhh-0010\r\nC
 s.close()
 PY
 "$PY" "$W/cut.py" "$PORT"; sleep 0.5
-check "a connection cut half way: nothing saved, no leftover, no traceback, the server keeps serving, a retry works" '[[ -z $(ls -A "$A/phone" | grep -vE "\.json$|^[0-9]{4}-") && ! -e $A/phone/hhhhhhhh-0010.json && $(ls "$A/audio" | wc -l) == 3 ]] && ! grep -q Traceback "$W/srv.err" && [[ $(post "$W/fx/android.webm" hhhhhhhh-0010 audio/webm) == 200 ]] && waitfor hhhhhhhh-0010 done'
+check "a connection cut half way: nothing saved, no leftover, no traceback, the server keeps serving, a retry works" '[[ -z $(ls -A "$A/phone" | grep -vE "\.json$|^[0-9]{4}-") && ! -e $A/phone/hhhhhhhh-0010.json && $(naudio) == 3 ]] && ! grep -q Traceback "$W/srv.err" && [[ $(post "$W/fx/android.webm" hhhhhhhh-0010 audio/webm) == 200 ]] && waitfor hhhhhhhh-0010 done'
 stop
 
 # ---- the daily file has two writers: a phone block landing inside a laptop session (live) loses nothing
@@ -320,7 +321,7 @@ postd vvvvvvvv-0001 manager odd >/dev/null
 check "dashbeam answers [] (not an object): the delivery is retried and fails, the worker thread lives on and transcribes the next note" 'waitfor vvvvvvvv-0001 done && [[ $(post "$W/fx/android.webm" vvvvvvvv-0002 audio/webm) == 200 ]] && waitfor vvvvvvvv-0002 done && waitdel vvvvvvvv-0001 not_delivered && ! grep -q "Traceback" "$W/srv.err"'
 rm -f "$W/memos.weird"; : > "$W/memos"; rm -f "$W/memos.keys"
 postd vvvvvvvv-0003 manager >/dev/null; waitdel vvvvvvvv-0003 sent
-check "the note id goes to dashbeam as the Idempotency-Key header, on the delivery and on the Send button" '[[ $(cat "$W/memos.keys") == vvvvvvvv-0003 ]] && [[ $(send vvvvvvvv-0003 idea) == 200 && $(tail -1 "$W/memos.keys") == vvvvvvvv-0003 ]]'
+check "the note id goes to dashbeam as the Idempotency-Key on the delivery; the Send button's key is id:tag:count, so a new tag or a second send is not dropped as a repeat" '[[ $(cat "$W/memos.keys") == vvvvvvvv-0003 ]] && [[ $(send vvvvvvvv-0003 idea) == 200 && $(tail -1 "$W/memos.keys") == vvvvvvvv-0003:idea:0 ]] && [[ $(send vvvvvvvv-0003 task) == 200 && $(tail -1 "$W/memos.keys") == vvvvvvvv-0003:task:1 ]]'
 unset STENO_PHONE_RETRY_SECS
 stop; kill $FDPID 2>/dev/null; wait $FDPID 2>/dev/null
 # the work loop itself: a note state that makes the delivery code raise (a bad deliver target) does not stop the worker
@@ -333,7 +334,7 @@ stop; fresh; start ""
 mkdir "$A/phone/.xxxxxxxx-0001.tmp"                # the state file cannot be written (a directory is in the way)
 check "the note state cannot be saved: 500, no audio kept, no note listed, nothing queued" '[[ $(post "$W/fx/android.webm" xxxxxxxx-0001 audio/webm "Lost" ) == 500 ]] && [[ -z $(ls "$A/audio") && -z $(field xxxxxxxx-0001 status) && -z $(ls -A "$A/phone" | grep -E "\.upload$|\.json$") ]] && grep -q "ERROR xxxxxxxx-0001 upload not saved" "$LOG"'
 rmdir "$A/phone/.xxxxxxxx-0001.tmp"
-check "the same id sent again after the failure really saves it: 200, audio kept, state file, transcribed, one block" '[[ $(post "$W/fx/android.webm" xxxxxxxx-0001 audio/webm "Lost") == 200 ]] && waitfor xxxxxxxx-0001 done && [[ $(ls "$A/audio" | wc -l) == 1 && -f $A/phone/xxxxxxxx-0001.json && $(grep -c "^start:" "$DAILY") == 1 ]]'
+check "the same id sent again after the failure really saves it: 200, audio kept, state file, transcribed, one block" '[[ $(post "$W/fx/android.webm" xxxxxxxx-0001 audio/webm "Lost") == 200 ]] && waitfor xxxxxxxx-0001 done && [[ $(naudio) == 1 && -f $A/phone/xxxxxxxx-0001.json && $(grep -c "^start:" "$DAILY") == 1 ]]'
 # a failed daily write: the note says so and is retried
 stop; fresh; start ""
 mkdir -p "$DAILY"                                   # the daily file cannot be written (a directory is in the way)
@@ -343,8 +344,8 @@ rmdir "$DAILY"
 check "once the daily file can be written the worker writes the block by itself (retried), exactly once, and the note says daily true" 'for _ in $(seq 100); do [[ -f $DAILY ]] && break; sleep 0.2; done; sleep 1; [[ $(grep -c "^start:" "$DAILY") == 1 ]] && grep -q "Phone note text\." "$DAILY" && [[ $(field yyyyyyyy-0001 daily) == True ]]'
 stop
 
-# ---- Host / Origin check, worker niceness
-stop; fresh; start ""
+# ---- Host / Origin check, worker niceness (allow_tailnet = true: the *.ts.net names are served, as before the switch existed)
+stop; fresh; start $'[phone]\nallow_tailnet = true'
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 check "Host: 127.0.0.1, localhost and a *.ts.net name are served" '[[ $(code $URL/api/notes) == 200 && $(code -H "Host: localhost:$PORT" $URL/api/notes) == 200 && $(code -H "Host: xps-1.tail9babd7.ts.net" $URL/api/notes) == 200 && $(code -H "Host: [::1]:$PORT" $URL/api/notes) == 200 ]]'
 check "Host: a rebinding name (evil.example, a lookalike of ts.net, an empty Host) is 403 on GET and POST" '[[ $(code -H "Host: evil.example:$PORT" $URL/) == 403 && $(code -H "Host: evil.ts.net.evil.example" $URL/api/notes) == 403 && $(code -H "Host: 192.168.1.5:$PORT" $URL/api/notes) == 403 && $(code -H "Host:" $URL/api/notes) == 403 && $(code -X POST -d x -H "Host: evil.example" -H "X-Note-Id: llllllll-0001" $URL/api/notes) == 403 ]] && [[ ! -e $A/phone/llllllll-0001.json ]]'
@@ -417,6 +418,88 @@ stop; fresh; start ""
 post "$W/fx/android.webm" yyyyyyyy-0001 audio/webm "Cut" >/dev/null; waitfor yyyyyyyy-0001 done; stop
 : > "$A/phone/yyyyyyyy-0001.json"; rm -f "$DAILY"
 start ""
-check "an empty note state file: set aside as .json.bad, the audio becomes a queued note and is transcribed, audio untouched" '[[ -f $A/phone/yyyyyyyy-0001.json.bad && $(ls "$A/audio" | wc -l) == 1 ]] && ID=$(curl -s $URL/api/notes | "$PY" -c "import sys,json; print(json.load(sys.stdin)[0][\"id\"])") && [[ $ID == recovered-* ]] && waitfor "$ID" done && [[ $(grep -c "^start:" "$DAILY") == 1 ]]'
+check "an empty note state file: set aside as .json.bad, the audio becomes a queued note and is transcribed, audio untouched" '[[ -f $A/phone/yyyyyyyy-0001.json.bad && $(naudio) == 1 ]] && ID=$(curl -s $URL/api/notes | "$PY" -c "import sys,json; print(json.load(sys.stdin)[0][\"id\"])") && [[ $ID == recovered-* ]] && waitfor "$ID" done && [[ $(grep -c "^start:" "$DAILY") == 1 ]]'
+
+# ---- audit fixes: the tailnet (tailscale serve) is refused unless allowed, disk and upload limits, private files, no-speech, word times, orphans
+stop; fresh; start ""
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+check "through tailscale serve (Tailscale-User-Login / X-Forwarded-For headers, or a *.ts.net Host): 403 on GET, POST, send, title and retry, nothing saved" '[[ $(code -H "Tailscale-User-Login: a@b.example" $URL/api/notes) == 403 && $(code -H "X-Forwarded-For: 100.64.0.9" $URL/api/notes) == 403 && $(code -H "Host: xps-1.tail9babd7.ts.net" $URL/api/notes) == 403 && $(code -X POST --data-binary "@$W/fx/android.webm" -H "Content-Type: audio/webm" -H "X-Note-Id: tnet0001-aaaa" -H "Tailscale-User-Login: a@b.example" $URL/api/notes) == 403 && $(code -X POST -d "{\"tag\":\"idea\"}" -H "X-Forwarded-For: 100.64.0.9" $URL/api/notes/tnet0001-aaaa/send) == 403 && $(code -X POST -H "X-Forwarded-For: 100.64.0.9" $URL/api/notes/tnet0001-aaaa/retry) == 403 && $(code -X POST -d "{\"title\":\"x\"}" -H "X-Forwarded-For: 100.64.0.9" $URL/api/notes/tnet0001-aaaa/title) == 403 ]] && [[ ! -e $A/phone/tnet0001-aaaa.json ]] && grep -q "came through a proxy" "$LOG"'
+check "dashbeam relays directly (urllib: Host 127.0.0.1:PORT, only X-Note-Id/X-Deliver/X-Duration/Content-Type): upload, list and retry are served" '"$PY" - "$URL" "$W/fx/android.webm" <<"PY"
+import json, sys, urllib.request, urllib.error
+base, f = sys.argv[1], sys.argv[2]
+data = open(f, "rb").read()
+req = urllib.request.Request(base + "/api/notes", data=data, method="POST", headers={"Content-Type": "audio/webm", "Content-Length": str(len(data)),
+        "X-Note-Id": "dbeam001-aaaa", "X-Deliver": "manager", "X-Duration": "2"})
+assert json.load(urllib.request.urlopen(req, timeout=30))["id"] == "dbeam001-aaaa"
+assert any(n["id"] == "dbeam001-aaaa" for n in json.load(urllib.request.urlopen(base + "/api/notes", timeout=30)))
+try:
+    urllib.request.urlopen(urllib.request.Request(base + "/api/notes/dbeam001-aaaa/retry", data=b"", method="POST"), timeout=30)
+except urllib.error.HTTPError as e:
+    assert e.code == 409, e.code
+PY'
+stop; fresh; start $'[phone]\nallow_tailnet = true'
+check "allow_tailnet = true: the same proxied requests are served" '[[ $(code -H "Tailscale-User-Login: a@b.example" $URL/api/notes) == 200 && $(code -H "X-Forwarded-For: 100.64.0.9" -H "Host: xps-1.tail9babd7.ts.net" $URL/api/notes) == 200 ]]'
+stop; fresh; mkconf $'[phone]\nallow_tailnet = "yes"'; steno phone list > "$W/o" 2> "$W/e"
+check "allow_tailnet must be true or false" 'grep -q "allow_tailnet must be true or false" "$W/e"'
+
+stop; fresh; STENO_PHONE_MIN_FREE_MB=999999999 start ""
+check "not enough free disk space: 507, nothing saved, logged" '[[ $(post "$W/fx/android.webm" disk0001-aaaa audio/webm) == 507 ]] && [[ ! -e $A/phone/disk0001-aaaa.json && -z $(ls -A "$A/audio" 2>/dev/null) ]] && grep -q "upload refused: less than" "$LOG"'
+stop; fresh; STENO_PHONE_MAX_UPLOADS=2 start ""
+rm -f "$W/hold.ready"
+"$PY" - "$PORT" "$W/hold.ready" <<"PY" & HOLD=$!
+import socket, sys, time
+socks = []
+for i in range(2):
+    s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+    s.sendall(f"POST /api/notes HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Note-Id: hold000{i}-aaaa\r\nContent-Type: audio/webm\r\nContent-Length: 100000\r\n\r\nxxxx".encode())
+    socks.append(s)
+time.sleep(1)                                   # the server has read both headers and holds its two slots
+open(sys.argv[2], "w").close()
+time.sleep(60)
+PY
+for _ in $(seq 100); do [[ -e $W/hold.ready ]] && break; sleep 0.1; done
+busy() { for _ in $(seq 50); do curl -s -D "$W/h503" -o /dev/null -X POST --data-binary "@$W/fx/android.webm" -H "Content-Type: audio/webm" -H "X-Note-Id: $1" "$URL/api/notes"; grep -q "^HTTP/1.1 503" "$W/h503" && return 0; sleep 0.1; done; return 1; }
+check "more uploads than the limit at once: 503 with Retry-After, nothing saved for it" 'busy busy0001-aaaa && grep -qi "^retry-after: [0-9]" "$W/h503" && [[ ! -e $A/phone/busy0001-aaaa.json ]]'
+kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null
+served() { for _ in $(seq 50); do [[ $(post "$W/fx/android.webm" busy0002-aaaa audio/webm) == 200 ]] && return 0; sleep 0.2; done; return 1; }
+check "when the slow uploads are gone the next upload is served (the slots are given back)" 'served'
+
+stop; fresh; umask 022; start ""
+post "$W/fx/android.webm" priv0001-aaaa audio/webm "Private" >/dev/null; waitfor priv0001-aaaa done; sleep 0.5
+check "new archive files are 0600 and folders 0700 (audio, phone state, text file, daily file, word times, log), whatever the umask" '"$PY" - "$A" <<"PY"
+import os, stat, sys
+from pathlib import Path
+a = Path(sys.argv[1]); bad = []
+for p in a.rglob("*"):
+    if p.name.endswith(".tmp") or p.is_symlink():
+        continue
+    m = stat.S_IMODE(p.stat().st_mode)
+    if m & 0o077:
+        bad.append((str(p.relative_to(a)), oct(m)))
+assert any(a.glob("audio/*-phone.webm")) and any(a.glob("phone/*/*.txt")) and any(a.glob("steno-*.txt")) and any(a.glob("audio/*.words.json")), "files missing"
+assert not bad, bad
+PY'
+
+stop; fresh; FAKE_ENGINE_CLEAN_TEXT="" start ""
+postd nospk001-aaaa manager >/dev/null; waitfor nospk001-aaaa done; sleep 0.5
+check "a note with no speech: delivery skipped (not not_delivered), logged as info, not listed by phone failed, nothing sent, no word times" '[[ $(field nospk001-aaaa delivery) == skipped ]] && ! grep -q "ERROR nospk001-aaaa" "$LOG" && grep -q "INFO  nospk001-aaaa delivery: no speech" "$LOG" && [[ $(steno phone failed 2>&1) == *"no failed notes"* ]] && [[ -z $(ls "$A"/audio/*.words.json 2>/dev/null) ]]'
+
+stop; fresh; start ""
+post "$W/fx/android.webm" word0001-aaaa audio/webm "Words" >/dev/null; waitfor word0001-aaaa done
+check "after a note is done its word times are made (audio/<stem>.words.json) and indexed (words.sqlite), no backfill needed" 'for _ in $(seq 100); do [[ -n $(ls "$A"/audio/*-phone.words.json 2>/dev/null) ]] && break; sleep 0.1; done; "$PY" - "$A" <<"PY"
+import json, sqlite3, sys
+from pathlib import Path
+a = Path(sys.argv[1]); f = next(a.glob("audio/*-phone.words.json"))
+assert [w["w"] for w in json.loads(f.read_text())["words"]] == ["Phone", "note", "text."]
+db = sqlite3.connect(a / "words.sqlite")
+assert db.execute("SELECT count(*) FROM words WHERE word = ?", ("note",)).fetchone()[0] == 1
+PY'
+check "word times do not make the note listed twice or touch the daily file" '[[ $(grep -c "^start:" "$DAILY") == 1 && $(curl -s $URL/api/notes | grep -o "word0001-aaaa" | wc -l) == 1 ]]'
+
+# power cut between saving the audio and its state: found again at every start (not only when a state file was unreadable)
+stop; fresh; mkdir -p "$A/audio" "$A/phone"
+cp "$W/fx/android.webm" "$A/audio/2026-01-02-030405-phone.webm"; : > "$A/audio/2026-01-02-030405-phone.words.json"
+start ""
+check "audio with no note state at all: a recovered note is queued and transcribed at start; a words.json beside it is not taken for audio" 'waitfor recovered-2026-01-02-030405-phone done 2>/dev/null; for _ in $(seq 100); do [[ -f $A/phone/recovered-2026-01-02-030405-phone.json ]] && grep -q "\"done\"" "$A/phone/recovered-2026-01-02-030405-phone.json" && break; sleep 0.1; done; [[ $(ls "$A/phone" | grep -c "\.json$") == 1 ]] && grep -q "\"status\": \"done\"" "$A/phone/recovered-2026-01-02-030405-phone.json" && [[ -f $A/audio/2026-01-02-030405-phone.webm ]]'
 
 echo; echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

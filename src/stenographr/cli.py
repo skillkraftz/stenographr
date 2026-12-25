@@ -399,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
     u = sub.add_parser("update", help="git pull --ff-only the source checkout (clean main only); reinstall if pyproject changed")
     u.set_defaults(fn=cmd_update)
     args = ap.parse_args(argv)
+    if args.cmd != "update":                              # (git's own files keep the usual modes)
+        os.umask(0o077)                                  # the archive is private: new files 0600, new folders 0700
     try:
         return args.fn(args)
     except configmod.ConfigError as e:                   # a broken config file: one line, not a traceback (Ctrl+` shows nothing at all)

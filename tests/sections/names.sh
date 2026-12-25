@@ -27,6 +27,16 @@ assert apply(\"same\",{})==\"same\"
 assert apply(\"a box\",{\"A\":[\"box\"],\"B\":[\"box\"]})==\"a box\"
 "'
 
+check "an optional plural s after a variant is kept (dash beams -> dashbeams); a longer word is not touched (dash beamer, dash beaming)" '"$PY" - <<<"
+from stenographr.names import apply
+n={\"dashbeam\":[\"dash beam\"],\"Tailscale\":[\"tail scale\"],\"Skillkraftz\":[\"skill crafts\",\"skill craft\"]}
+for said,want in ((\"dash beams and Dash Beam\x27s\",\"dashbeams and dashbeam\x27s\"),
+                  (\"dash beamer, dash beaming\",\"dash beamer, dash beaming\"),
+                  (\"my tail scales\",\"my Tailscales\"),
+                  (\"skill crafts and skill craft\",\"Skillkraftz and Skillkraftz\")):
+    assert apply(said,n)==want,(said,apply(said,n),want)
+"'
+
 echo "== CLI"
 fresh; rm -f "$NF"
 steno names > "$W/n.out" 2> "$W/n.err"; echo $? > "$W/rc"
@@ -105,7 +115,7 @@ kill $SPID; wait $SPID 2>/dev/null
 
 echo "== words and about"
 REALFF=$(PATH=${PATH#"$FB":} command -v ffmpeg)
-fresh; list; mkdir -p "$A/audio" "$W/realbin"; ln -sf "$REALFF" "$W/realbin/ffmpeg"
+fresh; list; echo '"Dashbeam" = ["dash beam"]' >> "$NF"; mkdir -p "$A/audio" "$W/realbin"; ln -sf "$REALFF" "$W/realbin/ffmpeg"
 export PATH=$W/realbin:$PATH FAKE_ENGINE_CLEAN_SECONDS=100
 memo() { ffmpeg -v error -y -f lavfi -i "sine=frequency=440:duration=8" -ac 1 -ar 16000 "$A/audio/$1.wav"
          FAKE_ENGINE_CLEAN_TEXT="$2" steno words "$A/audio/$1.wav" > /dev/null 2>&1; }
@@ -113,6 +123,7 @@ memo 2026-12-01-090000-phone "I opened quilt box today. Nothing else."
 memo 2026-12-02-090000-phone "Quillbox works now."
 memo 2026-12-03-090000-phone "The quill is in the box."
 memo 2026-12-04-090000-phone "Ask the blue pinch people."
+memo 2026-12-05-090000-phone "Hear the dash beams ring."
 steno words --index > /dev/null 2>&1
 check "words.json and the index keep what was heard" 'grep -q "\"quilt\"" "$A/audio/2026-12-01-090000-phone.words.json" && ! grep -q Quillbox "$A/audio/2026-12-01-090000-phone.words.json" && [[ $(steno words --find quilt | wc -l) == 1 && $(steno words --find quillbox | wc -l) == 1 ]]'
 steno about quillbox > "$W/a.out" 2> "$W/a.err"
@@ -121,6 +132,8 @@ steno about "quilt box" > "$W/a.out" 2>/dev/null
 check "about by the heard name finds both too" 'grep -q "2026-12-01" "$W/a.out" && grep -q "2026-12-02" "$W/a.out"'
 steno about finch > "$W/a.out" 2>/dev/null
 check "about by one word of a two-word name" 'grep -q "2026-12-04" "$W/a.out" && grep -q "Blue Finch people" "$W/a.out"'
+steno about dashbeam > "$W/a.out" 2>/dev/null
+check "a plural s after a heard name: about the right spelling finds \"dash beams\", shown as Dashbeams" 'grep -q "2026-12-05" "$W/a.out" && grep -q "Hear the Dashbeams ring" "$W/a.out"'
 steno about box > "$W/a.out" 2>/dev/null
 check "about by a heard word still finds it" 'grep -q "2026-12-01" "$W/a.out" && grep -q "2026-12-03" "$W/a.out"'
 steno about quillbox --clips "$W/clips" > "$W/a.out" 2>/dev/null; echo $? > "$W/rc"

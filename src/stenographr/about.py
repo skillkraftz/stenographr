@@ -92,7 +92,7 @@ def candidates(archive: Path, groups: list[set[str]], names: dict | None = None)
                     inall: set[str] | None = None
                     for part_ in namesmod.key(variant).split():
                         # the index keeps "dash-beam" and "beam's" as one word each
-                        like = [w for w in vocab if part_ in re.split(r"[-'’]", w) or w == part_]
+                        like = [w for w in vocab if w == part_ or part_ in re.split(r"[-'’]", w) or part_ + "s" in re.split(r"[-'’]", w)]
                         ms: set[str] = set()
                         for w in like:
                             ms |= {r[0] for r in db.execute("SELECT DISTINCT memo FROM words WHERE word = ?", (w,))}

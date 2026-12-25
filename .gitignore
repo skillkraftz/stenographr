@@ -20,3 +20,9 @@ transcripts/
 # local config
 config.toml
 .env
+# private notes and the audio formats the archive stores
+steno-*.txt
+*.webm
+*.opus
+*.ogg
+*.aac
