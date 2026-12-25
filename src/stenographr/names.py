@@ -3,6 +3,7 @@
 One line per name: `"Right Spelling" = ["heard one", "heard two"]`. Only the variants listed are replaced (no fuzzy
 matching: a wrong replacement is worse than a wrong spelling). Whole words, any case, spaces and hyphens between the words
 count as the same thing, the longest variant wins, and what surrounds a match (punctuation, a possessive 's) stays.
+A plural "s" right after a variant is allowed and kept ("dash beams" -> "dashbeams").
 
 It is read again whenever the file changes. A missing file changes nothing; a broken one is logged once and ignored.
 Nothing here may ever lose or delay a note: `correct()` returns the text as it was if anything goes wrong.
@@ -78,7 +79,8 @@ def load(path: Path, log=None) -> dict[str, list[str]]:
 def _pattern(spelling: str) -> re.Pattern:
     body = r"[\s-]+".join(re.escape(w) for w in re.split(r"[\s-]+", spelling) if w)
     # whole words: no letter before or after, also not across an apostrophe ("don" is not in "don't"), except 's
-    return re.compile(rf"(?<!\w)(?<!\w['’]){body}(?!\w)(?!['’](?!s(?!\w))\w)", re.IGNORECASE)
+    # an optional plural "s" after the match ("dash beams" -> "dashbeams"): the group "pl"
+    return re.compile(rf"(?<!\w)(?<!\w['’]){body}(?P<pl>s)?(?!\w)(?!['’](?!s(?!\w))\w)", re.IGNORECASE)
 
 
 def spans(text: str, names: dict[str, list[str]]) -> list[tuple[int, int, str, str]]:
@@ -95,7 +97,7 @@ def spans(text: str, names: dict[str, list[str]]) -> list[tuple[int, int, str, s
     for k, right, keep in sorted(patterns, key=lambda p: (-len(p[0]), p[0])):
         for m in _pattern(k).finditer(text):
             if all(m.end() <= a or m.start() >= b for a, b, _, _ in found):
-                found.append((m.start(), m.end(), right, m.group() if keep else right))
+                found.append((m.start(), m.end(), right, m.group() if keep else right + (m.group("pl") or "")))
     return sorted(found)
 
 

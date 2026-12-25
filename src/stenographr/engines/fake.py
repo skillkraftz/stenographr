@@ -38,7 +38,7 @@ class FakeEngine:
     def stream(self):
         return FakeStream()
 
-    def transcribe_long(self, audio: np.ndarray) -> list[dict]:
+    def transcribe_long(self, audio: np.ndarray, use_seq: bool = True) -> list[dict]:
         """The 'clean pass': one segment per FAKE_ENGINE_CLEAN_SECONDS (15) of audio, texts from FAKE_ENGINE_CLEAN_TEXT.
         FAKE_ENGINE_CLEAN_FAIL=1: raise (to test the failure path)."""
         if os.environ.get("FAKE_ENGINE_CLEAN_FAIL") == "1":
@@ -50,7 +50,7 @@ class FakeEngine:
         step = float(os.environ.get("FAKE_ENGINE_CLEAN_SECONDS", "15"))
         words = os.environ.get("FAKE_ENGINE_CLEAN_TEXT", "Clean sentence one.|Clean sentence two.").split("|")
         seq = os.environ.get("FAKE_ENGINE_CLEAN_SEQ")                # a file: each clean pass takes its first line as its text
-        if seq and os.path.exists(seq):
+        if use_seq and seq and os.path.exists(seq):
             lines = open(seq).read().splitlines()
             if lines:
                 words = [lines[0]]
@@ -68,7 +68,7 @@ class FakeEngine:
     def transcribe_words(self, audio: np.ndarray) -> list[dict]:
         """transcribe_long, each segment also with "words": its text split on spaces, spread evenly over the segment
         (the last word ends 10% early, so there is a gap)."""
-        segs = self.transcribe_long(audio)
+        segs = self.transcribe_long(audio, use_seq=False)   # word times do not use up FAKE_ENGINE_CLEAN_SEQ
         for s in segs:
             ws = s["text"].split()
             step = (s["end"] - s["start"]) / max(len(ws), 1)

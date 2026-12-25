@@ -108,7 +108,7 @@ stenographr names test "ask the blue pinch people"               # ask the Blue 
 stenographr names                                                # list; `names remove "blue fringe"` or a whole name
 ```
 
-Only the variants you list are replaced (whole words, any case, space or hyphen alike). The list is `~/.config/stenographr/names.toml`, read again when it changes. Word times keep what was heard, and `about` finds a memo by either.
+Only the variants you list are replaced (whole words, any case, space or hyphen alike, an added plural `s` kept: `dash beams` -> `dashbeams`). The list is `~/.config/stenographr/names.toml`, read again when it changes. Word times keep what was heard, and `about` finds a memo by either.
 
 ## keybinding
 
@@ -120,7 +120,9 @@ It is global, so it takes Ctrl+` from apps that use it.
 Record with the mic in dashbeam. It hands the recording to `stenographr phone`, a small server on `127.0.0.1:3111`: the audio is kept as sent in `audio/`
 (`-phone.webm` / `-phone.m4a`), transcribed like laptop dictation (mode `phone`), added to the day's file and, when asked for, delivered to the manager or a ticket.
 Run it in a terminal (`stenographr phone`) or keep it running: `stenographr phone --install` (a systemd user service; `--remove` undoes it;
-`loginctl enable-linger $USER` once starts it without a login). It has no page of its own.
+`loginctl enable-linger $USER` once starts it without a login). It has no page of its own. Requests that come through `tailscale serve` are refused
+(set `allow_tailnet = true` under `[phone]` to allow them); uploads are refused when less than 5 GB is free (507) or more than 4 arrive at once (503). Word times
+for `about` are made after each note, and the archive's new files are private (0600/0700).
 
 ```sh
 stenographr phone list                  # today's notes (--days 7 for a week)
@@ -132,7 +134,7 @@ stenographr phone title 3f2a9c1d "Call the plumber"
 
 The first few characters of an id are enough. A failed note keeps its audio, and its block in the daily file says `FAILED` until a retry replaces it. Every
 finished note is also a text file, `<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title].txt`. If dashbeam is down a delivery is tried 3 times over ~10 minutes,
-then listed by `phone failed`.
+then listed by `phone failed`. A note with no speech in it is not a failure.
 
 ## update
 
@@ -160,6 +162,7 @@ channel = 1
 port = 3111                # `stenographr phone`
 # dashbeam_url = "http://127.0.0.1:3140"   # where notes are delivered (/api/memo)
 max_mb = 200               # largest upload
+# allow_tailnet = false    # true: also serve requests that came through `tailscale serve`
 ```
 
 ## More

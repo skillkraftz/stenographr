@@ -24,6 +24,7 @@ import multiprocessing
 import os
 import queue
 import re
+import shutil
 import threading
 import time
 import urllib.error
@@ -36,6 +37,7 @@ from . import audio as audiomod
 from . import clip as clipmod
 from . import daily
 from . import names as namesmod
+from . import words as wordsmod
 from .log import Log
 from .runner import Engines, transcribe_audio
 
@@ -50,6 +52,10 @@ STUCK_FACTOR = 1.5
 TIMEOUT_SECS = 600.0                                     # one transcription attempt is killed after max(10 min, 3 x the recording's length) (env STENO_PHONE_TIMEOUT_SECS replaces the 10 min, for tests)
 TIMEOUT_FACTOR = 3.0
 TOO_LONG = "took too long (try: stenographr phone retry)"
+DELIVER_RETRY_SECS = 300.0                               # between tries: 3 tries over ~10 min (env STENO_PHONE_RETRY_SECS, for tests)
+MIN_FREE_MB = 5 * 1024                                   # an upload is refused (507) when the archive's disk has less free (env STENO_PHONE_MIN_FREE_MB, for tests)
+MAX_UPLOADS = 4                                          # uploads read at the same time; more get 503 + Retry-After (env STENO_PHONE_MAX_UPLOADS, for tests)
+RETRY_AFTER = 5                                          # seconds, in that 503
 
 
 def attempt_timeout(n: dict) -> float:
@@ -66,15 +72,21 @@ class ChildError(Exception):
 
 
 def _child(cfg, log_path, requested: str, conn) -> None:
-    """The transcriber process: loads the engine on its first job, keeps it for the burst. Job = (note id, audio path)."""
+    """The transcriber process: loads the engine on its first job, keeps it for the burst.
+    Job = ("text" | "words", note id, audio path); "words" writes the word times next to the audio."""
     log = Log(log_path)
     engines = Engines(cfg, log)
     while True:
         try:
-            nid, path = conn.recv()
+            op, nid, path = conn.recv()
         except EOFError:
             return
         try:
+            if op == "words":
+                engines.decide(requested, NAME)
+                wordsmod.make_words(cfg, log, engines, Path(path), wordsmod.default_out(Path(path)), requested)
+                conn.send(("ok", [], 0.0))
+                continue
             audio = clipmod.extract_audio(Path(path))
             engines.decide(requested, NAME)
             segs, _ = transcribe_audio(cfg, log, engines, nid, audio, requested, method="transcribe_long", names=False)  # the server applies them
@@ -98,11 +110,11 @@ class Transcriber:
         self.proc.start()
         child_end.close()
 
-    def run(self, nid: str, path: Path, timeout: float):
+    def run(self, nid: str, path: Path, timeout: float, op: str = "text"):
         if self.proc is None:
             self._start()
         try:
-            self.conn.send((nid, str(path)))
+            self.conn.send((op, nid, str(path)))
             if not self.conn.poll(timeout):
                 raise AttemptTimeout()
             kind, *rest = self.conn.recv()
@@ -139,7 +151,8 @@ def stuck_after(n: dict) -> float:
 
 def is_stuck(n: dict, now: float) -> bool:
     return n["status"] == "working" and now - n.get("status_at", now) > stuck_after(n)
-DELIVER_RETRY_SECS = 300.0                               # between tries: 3 tries over ~10 min (env STENO_PHONE_RETRY_SECS, for tests)
+
+
 _DELIVER = re.compile(r"^(manager|task:[0-9]{1,9})$")
 _ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _EXT = {"audio/webm": "webm", "video/webm": "webm", "audio/mp4": "m4a", "video/mp4": "m4a", "audio/x-m4a": "m4a",
@@ -164,7 +177,7 @@ def saved_at(n: dict) -> str:
 
 def note_file(archive: Path, n: dict) -> Path:
     """<archive>/phone/YYYY-MM-DD/HH-MM-SS[-title-slug].txt: the same name every time for the same note.
-    The folder is the day the note was SAVED (like the page's list and the daily file). Files written by older
+    The folder is the day the note was SAVED (like the daily file). Files written by older
     versions sit in the folder of the start day; where one exists it is used as it is, so nothing is written twice."""
     start = dt.datetime.fromisoformat(n["start"])
     title = clean_title(n["title"])
@@ -209,14 +222,12 @@ class Store:
         self.notes: dict[str, dict] = {}
         self._started = False
         self.dir.mkdir(parents=True, exist_ok=True)
-        unreadable = False
         for f in sorted(self.dir.glob("*.json")):
             try:
                 n = json.loads(f.read_text())
                 n["start"] = dt.datetime.fromisoformat(n["start"]).isoformat()
                 self.notes[n["id"]] = n
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                unreadable = True
                 try:
                     f.rename(f.with_suffix(".json.bad"))         # kept for a look; not read again
                 except OSError:
@@ -231,21 +242,20 @@ class Store:
                 # no (or an unknown) status: text means it was finished; none means it has to be done (the audio is kept)
                 n["status"] = "done" if str(n["text"]).strip() else "queued"
                 self.log.error(NAME, f"note state {f.name} has no valid status: treated as {n['status']}")
-        if unreadable:
-            self._recover_orphans()
+        self._recover_orphans()                          # every start: audio saved just before a power cut has no state yet
         for n in sorted(self.notes.values(), key=lambda n: n["start"]):
             if n["status"] in ("queued", "working"):     # the server stopped before it finished: do it again
                 n["status"] = "queued"
                 self.q.put(n["id"])
 
     def _recover_orphans(self) -> None:
-        """Phone audio that no note state points to (its state file was unreadable, e.g. empty after a power cut): a new
-        queued note for each, so it is transcribed again. The audio is never touched."""
+        """Phone audio that no note state points to (its state file was unreadable or never written, e.g. a power cut): a new
+        queued note for each, so it is transcribed again (a block already in the daily file is not written twice). The audio is never touched."""
         known = {n["audio"] for n in self.notes.values()}
         for a in sorted((self.cfg.archive / "audio").glob(f"*-{NAME}*.*")):
             rel = f"audio/{a.name}"
             m = re.match(rf"(\d{{4}}-\d\d-\d\d-\d{{6}})-{NAME}(-\d+)?\.", a.name)
-            if rel in known or not m:
+            if rel in known or not m or a.name.endswith(wordsmod.SUFFIX):
                 continue
             start = dt.datetime.strptime(m.group(1), "%Y-%m-%d-%H%M%S")
             nid = f"recovered-{a.stem}"[:64]
@@ -346,7 +356,8 @@ class Store:
 
     def _post(self, path: str, payload: dict, key: str | None = None) -> dict:
         """POST JSON to dashbeam; the answer's JSON. Raises OSError/ValueError unless dashbeam said {"ok": true}.
-        `key` (the note id) goes along as the Idempotency-Key header, so dashbeam can drop a second delivery of one note."""
+        `key` goes along as the Idempotency-Key header, so dashbeam can drop a second delivery of the same thing
+        (the note id for the automatic delivery; id:tag:sends for a manual send, so a new tag or a second send is not dropped)."""
         headers = {"Content-Type": "application/json", **({"Idempotency-Key": key} if key else {})}
         req = urllib.request.Request(self.cfg.phone_dashbeam_url.rstrip("/") + path, method="POST",
                                      data=json.dumps(payload).encode(), headers=headers)
@@ -373,9 +384,13 @@ class Store:
         d = n.get("delivery") or {}
         if not n.get("deliver") or d.get("state") not in ("pending", "retrying") or n["status"] not in ("done", "failed"):
             return
-        if n["status"] == "failed" or not n["text"].strip():
+        if n["status"] == "failed":
             self.update(nid, delivery={**d, "state": "not_delivered", "why": "no text to deliver"})
             self.log.error(nid, "delivery: the note has no text")
+            return
+        if not n["text"].strip():                        # transcribed fine, nobody said anything (an accidental tap): nothing to deliver, not a problem
+            self.update(nid, delivery={**d, "state": "skipped", "why": "no speech"})
+            self.log.info(nid, "delivery: no speech in the note, nothing to deliver")
             return
         where = n["deliver"]
         if where != "manager" and not _DELIVER.match(where):
@@ -412,10 +427,6 @@ class Store:
         for nid in ids:
             self.deliver(nid)
 
-    def has_retrying(self) -> bool:
-        with self.lock:
-            return any((n.get("delivery") or {}).get("state") == "retrying" for n in self.notes.values())
-
     # ---- send to the manager (dashbeam's memo inbox, by the button)
 
     def send_to_manager(self, nid: str, tag: str) -> tuple[int, dict]:
@@ -434,12 +445,12 @@ class Store:
         if title != "unknown":
             text = f"{title}: {text}"
         try:
-            ans = self._post("/api/memo", {"text": text, "tag": tag, "source": "steno"}, nid)
+            ans = self._post("/api/memo", {"text": text, "tag": tag, "source": "steno"}, f"{nid}:{tag}:{n.get('sends', 0)}")
         except (OSError, ValueError, urllib.error.URLError) as e:      # HTTPError is an OSError
             self.log.error(nid, f"send to manager failed: {type(e).__name__}: {e}")
             return 502, {"error": "dashbeam not reachable"}
         sent = {"tag": tag, "to": "manager", "at": dt.datetime.now().replace(microsecond=0).isoformat()}
-        self.update(nid, sent=sent, **self._delivered(n))
+        self.update(nid, sent=sent, sends=n.get("sends", 0) + 1, **self._delivered(n))     # a failed try keeps the key; a done send moves it on
         self.log.info(nid, f"sent to the manager as {tag}")
         out = {"sent": sent}
         for k in ("task_id", "warning"):
@@ -479,8 +490,9 @@ class Store:
         if tr is None:
             tr = Transcriber(self.cfg, self.log, self.requested)
         mine = self.notes[nid].get("attempt", 0)
+        spoken = False
         try:
-            self._transcribe(nid, tr, mine)
+            spoken = self._transcribe(nid, tr, mine)
         except AttemptTimeout:                           # the child is already killed; the next job starts a fresh one
             self.log.error(nid, f"attempt {mine} took too long (over {attempt_timeout(self.notes[nid]):.0f} s): killed")
             self._fail(nid, TOO_LONG, mine)
@@ -490,6 +502,8 @@ class Store:
             tr.close()
         try:
             self.deliver(nid)                            # a no-op unless the upload had X-Deliver
+            if spoken:
+                self._words(nid, tr, self.notes[nid])    # after the delivery: the memo does not wait for it
         finally:
             if self.q.empty():
                 tr.close()                               # burst over: free the model
@@ -628,12 +642,13 @@ class Store:
                 return True
         return False
 
-    def _transcribe(self, nid: str, tr: Transcriber, mine: int) -> None:
+    def _transcribe(self, nid: str, tr: Transcriber, mine: int) -> bool:
+        """Transcribe and write the note. True if it is done with speech in it (word times are made next)."""
         n = self.notes[nid]
         self.update(nid, status="working")
         start = dt.datetime.fromisoformat(n["start"])
         if not n.get("retry") and self._already_written(start, n):
-            return
+            return False
         if n.get("retry"):
             self.update(nid, retry=False)
         segs, seconds = tr.run(nid, self.cfg.archive / n["audio"], attempt_timeout(n))
@@ -642,9 +657,21 @@ class Store:
         status = daily.ok(no_speech=not lines)
         if not self._finish(nid, mine, start, daily.block_text(start, NAME, clean_title(n["title"]), n["audio"], lines, seconds, status),
                             status="done", text=" ".join(t for _, t in lines), seconds=seconds):
-            return
+            return False
         self.write_file(nid)
         self.log.info(nid, f"finish: {len(lines)} lines, {status}")
+        return bool(lines)
+
+    def _words(self, nid: str, tr: Transcriber, n: dict) -> None:
+        """Word times (`<audio stem>.words.json`) and the search index, so `about` and `words --export` know the note.
+        Never fails the note: the text is already saved; `words --backfill` can still make what is missing."""
+        audio = self.cfg.archive / n["audio"]
+        try:
+            if not wordsmod.default_out(audio).exists():
+                tr.run(nid, audio, attempt_timeout(n), op="words")
+            wordsmod.index(self.cfg.archive)
+        except Exception as e:                           # noqa: BLE001
+            self.log.error(nid, f"word times not made: {type(e).__name__}: {e}")
 
 
 def host_ok(host_header: str | None, origin: str | None) -> bool:
@@ -656,7 +683,20 @@ def host_ok(host_header: str | None, origin: str | None) -> bool:
     return not origin or urllib.parse.urlsplit(origin).netloc.lower() == (host_header or "").lower()
 
 
-def make_handler(store: Store, max_bytes: int, version: str):
+PROXY_HEADERS = ("tailscale-user-login", "tailscale-user-name", "x-forwarded-for", "x-forwarded-host", "forwarded")
+
+
+def via_proxy(headers, host_header: str | None) -> bool:
+    """The request came through `tailscale serve` (or any proxy): it carries Tailscale-User-* / X-Forwarded-For headers,
+    and the tailnet's Host name. dashbeam's relay is a direct call to 127.0.0.1 and has neither."""
+    host = (host_header or "").rsplit(":", 1)[0].strip("[]").lower()
+    return host.endswith(".ts.net") or any(h.lower() in PROXY_HEADERS for h in headers.keys())
+
+
+def make_handler(store: Store, max_bytes: int, version: str, allow_tailnet: bool = False):
+    slots = threading.BoundedSemaphore(int(os.environ.get("STENO_PHONE_MAX_UPLOADS") or MAX_UPLOADS))
+    min_free = int(os.environ.get("STENO_PHONE_MIN_FREE_MB") or MIN_FREE_MB) * 1024 * 1024
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         timeout = 60
@@ -664,10 +704,12 @@ def make_handler(store: Store, max_bytes: int, version: str):
         def log_message(self, *a):                       # no access log on the terminal
             pass
 
-        def _send(self, code: int, body: bytes, ctype: str, close: bool = False) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, close: bool = False, extra: dict | None = None) -> None:
             try:
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
+                for k, v in (extra or {}).items():
+                    self.send_header(k, v)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 if close:
@@ -679,10 +721,15 @@ def make_handler(store: Store, max_bytes: int, version: str):
             if close:
                 self.close_connection = True
 
-        def _json(self, code: int, obj, close: bool = False) -> None:
-            self._send(code, json.dumps(obj).encode(), "application/json", close)
+        def _json(self, code: int, obj, close: bool = False, extra: dict | None = None) -> None:
+            self._send(code, json.dumps(obj).encode(), "application/json", close, extra)
 
         def _allowed(self) -> bool:
+            if not allow_tailnet and via_proxy(self.headers, self.headers.get("Host")):
+                store.log.error(NAME, f"refused a request that came through a proxy (tailscale serve?): {self.command} {self.path.split('?')[0]}; "
+                                      "allow_tailnet = true under [phone] lets them in")
+                self._json(403, {"error": "not through the tailnet"}, close=True)
+                return False
             if host_ok(self.headers.get("Host"), self.headers.get("Origin")):
                 return True
             self._json(403, {"error": "forbidden host or origin"}, close=True)
@@ -750,6 +797,17 @@ def make_handler(store: Store, max_bytes: int, version: str):
                 return self._json(413, {"error": f"too large (max {max_bytes // 1024 // 1024} MB)"}, close=True)
             if size <= 0:
                 return self._json(400, {"error": "empty upload"}, close=True)
+            if shutil.disk_usage(store.dir).free < min_free:
+                store.log.error(nid, f"upload refused: less than {min_free // 1024 // 1024} MB free on the archive's disk")
+                return self._json(507, {"error": "not enough free disk space"}, close=True)
+            if not slots.acquire(blocking=False):
+                return self._json(503, {"error": "too many uploads at once, try again"}, close=True, extra={"Retry-After": str(RETRY_AFTER)})
+            try:
+                return self._upload(nid, size)
+            finally:
+                slots.release()
+
+        def _upload(self, nid: str, size: int) -> None:
             ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
             try:
                 seconds = max(0.0, min(float(self.headers.get("X-Duration", "0")), 24 * 3600))
@@ -793,7 +851,7 @@ def make_server(cfg, log: Log, requested: str, port: int | None = None, version:
     store.backfill()
     threading.Thread(target=store.work, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, cfg.phone_port if port is None else port),
-                              make_handler(store, cfg.phone_max_mb * 1024 * 1024, version))
+                              make_handler(store, cfg.phone_max_mb * 1024 * 1024, version, cfg.phone_allow_tailnet))
     srv.daemon_threads = True
     return srv, store
 

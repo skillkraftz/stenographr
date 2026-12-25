@@ -1,6 +1,7 @@
 # Ideas
 
 ## Open
+- Try the full-precision (non-int8) Parakeet for accuracy: the CPU has speed to spare (rtf ~0.06); audit finding 8.
 - CPU run of the clean pass uses ~4.9 GB RAM (see decision 2026-11-09-cpu-ram-cost-deferred).
 
 ## Done

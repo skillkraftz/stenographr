@@ -54,7 +54,7 @@ def append_line(path: Path, text: str, header: str | None = None) -> None:
     with _locked(path):
         if header and not path.exists():
             text = header + "\n" + text
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             data = text.encode("utf-8")
             if os.write(fd, data) != len(data):
@@ -102,7 +102,7 @@ def _write_atomic(path: Path, content: str) -> None:
     try:
         mode = os.stat(path).st_mode & 0o7777           # the replacement keeps the original's permissions
     except OSError:
-        mode = 0o644
+        mode = 0o600
     try:
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "wb") as f:
             os.fchmod(f.fileno(), mode)                 # open() applies the umask; this does not
